@@ -50,8 +50,11 @@ for (const target of ['generic-operation-details', 'n-plus-one-detail']) {
     assert.equal(url.searchParams.get('var-route'), row.http_route);
   }
 }
+assert.equal(typeof helpers.enrichIssue, 'function');
+const enrichedC = helpers.enrichIssue({'Value #C': 600, project_name: 'test', cluster_name: 'dev'});
+assert.equal(enrichedC.TargetUrl, '/d/generic-service-overview?var-service=django&');
+assert.equal(new URL(helpers.issueUrl(enrichedC), 'http://grafana').pathname, '/d/generic-service-overview');
 """
     subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
     assert '{{issueUrl this}}' in panel['options']['content']
-    latency = next(t['expr'] for t in panel['targets'] if t['refId'] == 'C')
-    assert '/d/generic-service-overview?var-service=django&' in latency
+    assert '{{#with (enrichIssue this)}}' in panel['options']['content']
