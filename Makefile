@@ -2,8 +2,10 @@
 PYTHON ?= python3
 VENV ?= .venv
 COMPOSE ?= docker compose $(if $(wildcard .env),--env-file .env) -f dev/docker-compose.yml
+OBSERVABILITY_INFRA_REPO ?= git@github.com:testpress/observability-infra.git
+OBSERVABILITY_INFRA_REF ?= main
 
-.PHONY: help install lint test pre-commit build check-config check-collector-config up core-up rebuild restart down nuke logs ps smoke traffic
+.PHONY: help install lint test pre-commit build check-config check-collector-config sync-observability up core-up rebuild restart down nuke logs ps smoke traffic
 
 help: ## Show development commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -34,6 +36,15 @@ check-config: ## Validate the resolved local Compose configuration
 
 check-collector-config: ## Validate shared Collector YAML with the pinned local image
 	$(COMPOSE) run --rm --no-deps otel-collector validate --config=/etc/otelcol-contrib/config.yaml
+
+sync-observability: ## Sync Tempo/Prometheus configs from testpress/observability-infra
+	@tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	git clone --depth 1 --branch "$(OBSERVABILITY_INFRA_REF)" --filter=blob:none --sparse "$(OBSERVABILITY_INFRA_REPO)" "$$tmp" && \
+	git -C "$$tmp" sparse-checkout set config && \
+	mkdir -p dev/.observability-infra/config && \
+	cp -R "$$tmp/config/." dev/.observability-infra/config/ && \
+	echo "Synced config/ from $(OBSERVABILITY_INFRA_REPO) ($(OBSERVABILITY_INFRA_REF)) into dev/.observability-infra/config/"
 
 up: ## Start the local stack using existing images (no build)
 	$(COMPOSE) up --no-build -d --wait --wait-timeout 180
