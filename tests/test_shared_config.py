@@ -15,7 +15,7 @@ def test_local_services_mount_config_files():
     local = _yaml("dev/docker-compose.yml")["services"]
     for service, target, source in (
         (local["tempo"], "/etc/tempo/tempo.yaml", "./.observability-infra/config/tempo.yaml"),
-        (local["prometheus"], "/etc/prometheus/prometheus.yaml", "./.observability-infra/config/prometheus.yaml"),
+        (local["prometheus"], "/etc/prometheus/prometheus.yaml", "./.observability-infra/config/prometheus-local.yaml"),
         (local["otel-collector"], "/etc/otelcol-contrib/config.yaml", "../config/otel-collector.yaml"),
     ):
         assert source + ":" + target + ":ro" in service["volumes"]
