@@ -617,7 +617,7 @@ def test_catalog_keeps_zero_error_rows_for_collector_only_services(tmp_path):
     evaluate(
         tmp_path, expression(FILES[0], 5, "B"),
         [{"series": "apm_calls_total{" + labels + "}", "values": "0+10x31"}],
-        [],
+        [{"labels": "{}", "value": 0}],
     )
 
 

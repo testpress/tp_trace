@@ -803,7 +803,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) (rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\",error=\"true\"}[$__range])), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(sum(rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\",error=\"true\"}[$__range])), \"ServiceKey\", \"PgBouncer\", \"\", \"\")",
+          "expr": "(sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) (rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\",error=\"true\"}[$__range])), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(sum(rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\",error=\"true\"}[$__range])), \"ServiceKey\", \"PgBouncer\", \"\", \"\")) or vector(0)",
           "format": "table",
           "instant": true,
           "legendFormat": "Errors/s",
