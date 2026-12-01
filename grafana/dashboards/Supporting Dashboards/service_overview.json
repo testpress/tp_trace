@@ -90,7 +90,7 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values({__name__=~\"apm_calls_total\", }, project_name)",
+        "definition": "label_values({__name__=~\"apm_calls_total\"}, project_name)",
         "hide": 0,
         "includeAll": true,
         "label": "Project",
@@ -103,7 +103,7 @@
             "value": "$__all"
           }
         ],
-        "query": "label_values({__name__=~\"apm_calls_total\", }, project_name)",
+        "query": "label_values({__name__=~\"apm_calls_total\"}, project_name)",
         "refresh": 1,
         "sort": 1,
         "type": "query"
@@ -222,7 +222,7 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values({__name__=~\"apm_calls_total\", project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=~\"${service:regex}\", }, db_instance)",
+        "definition": "label_values({__name__=~\"apm_calls_total\", project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=~\"${service:regex}\"}, db_instance)",
         "hide": 0,
         "includeAll": true,
         "label": "DB Instance",
@@ -235,7 +235,7 @@
             "value": "$__all"
           }
         ],
-        "query": "label_values({__name__=~\"apm_calls_total\", project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=~\"${service:regex}\", }, db_instance)",
+        "query": "label_values({__name__=~\"apm_calls_total\", project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=~\"${service:regex}\"}, db_instance)",
         "refresh": 1,
         "sort": 1,
         "type": "query"

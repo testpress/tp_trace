@@ -870,14 +870,14 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values({__name__=~\"apm_calls_total\", }, project_name)",
+        "definition": "label_values({__name__=~\"apm_calls_total\"}, project_name)",
         "hide": 0,
         "includeAll": true,
         "label": "Project",
         "multi": true,
         "name": "project",
         "options": [],
-        "query": "label_values({__name__=~\"apm_calls_total\", }, project_name)",
+        "query": "label_values({__name__=~\"apm_calls_total\"}, project_name)",
         "refresh": 1,
         "sort": 1,
         "type": "query"
