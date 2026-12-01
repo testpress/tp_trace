@@ -104,6 +104,8 @@ class RedMetricsRecorder:
         self._metric_series_lock = threading.RLock()
         self._repeated_query_series: Set[Tuple[Tuple[str, str], ...]] = set()
         self._repeated_query_owners: Set[Tuple[str, str]] = set()
+        self._breakdown_series: Set[Tuple[Tuple[str, str], ...]] = set()
+        self._breakdown_owners: Set[Tuple[str, str]] = set()
         self._admitted_diagnostic_services: Set[str] = set()
 
         # Instrument contracts for N+1 anomaly detection and cardinality diagnostics:
@@ -117,6 +119,8 @@ class RedMetricsRecorder:
             description="Total observations grouped into __other__ due to cardinality limits",
             unit="1",
         )
+        # Keep unit="1" because "_milliseconds_total" is already in the name;
+        # Prometheus exporters would otherwise double-suffix "_milliseconds".
         self.request_time_breakdown_ms: Counter = self.meter.create_counter(
             name="apm_request_time_breakdown_milliseconds_total",
             description="Exact per-request time breakdown across Django and downstream dependencies in milliseconds",
@@ -286,6 +290,7 @@ class RedMetricsRecorder:
                 worker_identity = get_process_worker_identity(prefix=self.worker_id_prefix)
                 self._cached_identity = (current_pid, worker_identity)
 
+            owner = (resolved_project, resolved_cluster)
             for (norm_service, db_instance, db_pool), duration_ms in breakdown.items():
                 if duration_ms <= 0:
                     continue
@@ -302,6 +307,31 @@ class RedMetricsRecorder:
                     "worker_id": worker_identity,
                     "metric_source": "tp_trace_sdk",
                 }
+                key = tuple(sorted((str(k), str(v)) for k, v in attributes.items()))
+                with self._metric_series_lock:
+                    if key not in self._breakdown_series:
+                        if len(self._breakdown_series) < self.metric_cardinality_limit:
+                            self._breakdown_series.add(key)
+                            self._breakdown_owners.add(owner)
+                        else:
+                            overflow_owner = owner if owner in self._breakdown_owners else ("__other__", "__other__")
+                            self.record_cardinality_grouping(
+                                service=svc,
+                                scope="request_breakdown",
+                                cause="request_breakdown_series_limit",
+                                project_name=overflow_owner[0],
+                                cluster_name=overflow_owner[1],
+                            )
+                            attributes = {
+                                "project_name": overflow_owner[0],
+                                "cluster_name": overflow_owner[1],
+                                "normalized_service": "__other__",
+                                "db_instance": "",
+                                "db_connection_pool": "",
+                                "dependency": "__other__",
+                                "worker_id": worker_identity,
+                                "metric_source": "tp_trace_sdk",
+                            }
                 self.request_time_breakdown_ms.add(float(duration_ms), attributes)
         except Exception as exc:
             logger.debug("Failed to record request time breakdown: %s", exc)

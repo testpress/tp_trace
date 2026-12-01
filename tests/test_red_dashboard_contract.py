@@ -830,6 +830,19 @@ def test_dependency_span_time_hides_inactive_series_without_fabricating_self_tim
     evaluate(tmp_path, expression("Supporting Dashboards/service_overview.json", 11, "B"), [], [])
 
 
+def test_dependency_share_hides_panel_when_non_django_service_selected(tmp_path):
+    common = 'project_name="test",cluster_name="dev",instance="collector",metric_source="tp_trace_sdk",worker_id="w1"'
+    series = [
+        {"series": f'apm_request_time_breakdown_milliseconds_total{{{common},normalized_service="django",db_instance="",db_connection_pool="",dependency="django"}}', "values": "0+1500x31"},
+        {"series": f'apm_request_time_breakdown_milliseconds_total{{{common},normalized_service="postgres",db_instance="default",db_connection_pool="",dependency="postgres / default"}}', "values": "0+3600x31"},
+    ]
+    for ref in ("A", "B", "C", "D", "G", "H"):
+        expr = expression("Supporting Dashboards/service_overview.json", 11, ref).replace(
+            'normalized_service=~".*"', 'normalized_service=~"postgres"'
+        )
+        evaluate(tmp_path, expr, series, [])
+
+
 @pytest.mark.parametrize("selected, expected", [("server-a", 2), ("server-b", 7), ("server-a|server-b", 9), (".*", 9)])
 def test_service_server_selection_isolates_collectors(tmp_path, selected, expected):
     expr = expression("Supporting Dashboards/service_overview.json", 6, "A").replace(

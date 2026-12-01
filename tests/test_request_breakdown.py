@@ -264,3 +264,35 @@ def test_span_processor_isolates_nested_server_spans_sharing_trace_id():
         provider.shutdown()
         recorder.shutdown()
         set_metrics_recorder(None)
+
+
+def test_record_request_time_breakdown_enforces_cardinality_limit():
+    from tp_trace.config import SDKConfig
+    from tp_trace.metrics import create_red_metrics_recorder
+
+    reader = InMemoryMetricReader()
+    cfg = SDKConfig(project_name="proj", cluster_name="dev", metric_cardinality_limit=2)
+    recorder = create_red_metrics_recorder(config=cfg, metric_readers=[reader])
+    try:
+        recorder.record_request_time_breakdown(
+            breakdown={
+                ("django", "", ""): 10.0,
+                ("postgres", "default", ""): 20.0,
+                ("custom-peer-1.example.com", "", ""): 5.0,
+                ("custom-peer-2.example.com", "", ""): 7.0,
+            }
+        )
+        metrics_data = reader.get_metrics_data()
+        breakdown_points = []
+        for rm in metrics_data.resource_metrics:
+            for sm in rm.scope_metrics:
+                for metric in sm.metrics:
+                    if metric.name == "apm_request_time_breakdown_milliseconds_total":
+                        breakdown_points.extend(metric.data.data_points)
+
+        deps = {dp.attributes["dependency"] for dp in breakdown_points}
+        assert deps == {"django", "postgres / default", "__other__"}
+        overflow_dp = next(dp for dp in breakdown_points if dp.attributes["dependency"] == "__other__")
+        assert abs(overflow_dp.value - 12.0) < 1e-6
+    finally:
+        recorder.shutdown()
