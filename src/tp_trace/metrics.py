@@ -104,6 +104,8 @@ class RedMetricsRecorder:
         self._metric_series_lock = threading.RLock()
         self._repeated_query_series: Set[Tuple[Tuple[str, str], ...]] = set()
         self._repeated_query_owners: Set[Tuple[str, str]] = set()
+        self._breakdown_series: Set[Tuple[Tuple[str, str], ...]] = set()
+        self._breakdown_owners: Set[Tuple[str, str]] = set()
         self._admitted_diagnostic_services: Set[str] = set()
 
         # Instrument contracts for N+1 anomaly detection and cardinality diagnostics:
@@ -115,6 +117,18 @@ class RedMetricsRecorder:
         self.cardinality_grouping_total: Counter = self.meter.create_counter(
             name="apm_cardinality_grouping_total",
             description="Total observations grouped into __other__ due to cardinality limits",
+            unit="1",
+        )
+        # Keep unit="1" because "_milliseconds_total" is already in the name;
+        # Prometheus exporters would otherwise double-suffix "_milliseconds".
+        self.request_time_breakdown_ms: Counter = self.meter.create_counter(
+            name="apm_request_time_breakdown_milliseconds_total",
+            description="Exact per-request time breakdown across Django and downstream dependencies in milliseconds",
+            unit="1",
+        )
+        self.request_time_breakdown_dropped_total: Counter = self.meter.create_counter(
+            name="apm_request_time_breakdown_dropped_total",
+            description="Total client intervals or span-parent links dropped by RequestBreakdownSpanProcessor",
             unit="1",
         )
         try:
@@ -225,13 +239,14 @@ class RedMetricsRecorder:
                 worker_identity = get_process_worker_identity(prefix=self.worker_id_prefix)
                 self._cached_identity = (current_pid, worker_identity)
 
-            valid_scopes = {"operation", "route", "service", "metric_series", "repeated_queries"}
+            valid_scopes = {"operation", "route", "service", "metric_series", "repeated_queries", "request_breakdown"}
             valid_causes = {
                 "operation_limit",
                 "route_limit",
                 "service_limit",
                 "metric_series_limit",
                 "repeated_query_series_limit",
+                "request_breakdown_series_limit",
             }
             norm_scope = scope if scope in valid_scopes else "unknown"
             norm_cause = cause if cause in valid_causes else "unknown"
@@ -257,6 +272,103 @@ class RedMetricsRecorder:
             self.cardinality_grouping_total.add(1, attributes)
         except Exception as exc:
             logger.debug("Failed to record cardinality grouping diagnostic: %s", exc)
+
+    def record_request_time_breakdown(
+        self,
+        *,
+        breakdown: Dict[Tuple[str, str, str], float],
+        project_name: Optional[str] = None,
+        cluster_name: Optional[str] = None,
+    ) -> None:
+        """Record exact per-request time breakdown milliseconds per component."""
+        try:
+            if not breakdown:
+                return
+            cfg = self.config
+            resolved_project = str(project_name or (cfg.project_name if cfg else None) or "default")
+            resolved_cluster = str(cluster_name or (cfg.cluster_name if cfg else None) or "")
+
+            current_pid = os.getpid()
+            cached_ident = self._cached_identity
+            if cached_ident is not None and cached_ident[0] == current_pid:
+                worker_identity = cached_ident[1]
+            else:
+                worker_identity = get_process_worker_identity(prefix=self.worker_id_prefix)
+                self._cached_identity = (current_pid, worker_identity)
+
+            owner = (resolved_project, resolved_cluster)
+            for (norm_service, db_instance, db_pool), duration_ms in breakdown.items():
+                if duration_ms <= 0:
+                    continue
+                svc = str(norm_service or "django")
+                inst = str(db_instance or "")
+                dependency = f"{svc} / {inst}" if inst else svc
+                attributes: Dict[str, Any] = {
+                    "project_name": resolved_project,
+                    "cluster_name": resolved_cluster,
+                    "normalized_service": svc,
+                    "db_instance": inst,
+                    "db_connection_pool": str(db_pool or ""),
+                    "dependency": dependency,
+                    "worker_id": worker_identity,
+                    "metric_source": "tp_trace_sdk",
+                }
+                key = tuple(sorted((str(k), str(v)) for k, v in attributes.items()))
+                is_core_django = svc == "django" and not inst and not db_pool
+                with self._metric_series_lock:
+                    if key not in self._breakdown_series:
+                        if is_core_django or len(self._breakdown_series) < self.metric_cardinality_limit:
+                            self._breakdown_series.add(key)
+                            self._breakdown_owners.add(owner)
+                        else:
+                            overflow_owner = owner if owner in self._breakdown_owners else ("__other__", "__other__")
+                            self.record_cardinality_grouping(
+                                service=svc,
+                                scope="request_breakdown",
+                                cause="request_breakdown_series_limit",
+                                project_name=overflow_owner[0],
+                                cluster_name=overflow_owner[1],
+                            )
+                            attributes = {
+                                "project_name": overflow_owner[0],
+                                "cluster_name": overflow_owner[1],
+                                "normalized_service": "__other__",
+                                "db_instance": "",
+                                "db_connection_pool": "",
+                                "dependency": "__other__",
+                                "worker_id": worker_identity,
+                                "metric_source": "tp_trace_sdk",
+                            }
+                self.request_time_breakdown_ms.add(float(duration_ms), attributes)
+        except Exception as exc:
+            logger.debug("Failed to record request time breakdown: %s", exc)
+
+    def record_request_time_breakdown_dropped(
+        self,
+        *,
+        reason: str,
+        count: int = 1,
+        normalized_service: Optional[str] = None,
+        project_name: Optional[str] = None,
+        cluster_name: Optional[str] = None,
+    ) -> None:
+        """Record dropped breakdown intervals or evicted span-parent links."""
+        try:
+            if count <= 0:
+                return
+            cfg = self.config
+            resolved_project = str(project_name or (cfg.project_name if cfg else None) or "default")
+            resolved_cluster = str(cluster_name or (cfg.cluster_name if cfg else None) or "")
+            attributes: Dict[str, Any] = {
+                "project_name": resolved_project,
+                "cluster_name": resolved_cluster,
+                "normalized_service": str(normalized_service or "django"),
+                "reason": str(reason or "unknown"),
+                "metric_source": "tp_trace_sdk",
+            }
+            self.request_time_breakdown_dropped_total.add(int(count), attributes)
+        except Exception as exc:
+            logger.debug("Failed to record dropped breakdown count: %s", exc)
 
     def record_request(
         self,
@@ -448,6 +560,7 @@ def create_red_metrics_recorder(
     if view_kwargs:
         views.append(View(instrument_name="apm_repeated_query_affected_requests_total", **view_kwargs))
         views.append(View(instrument_name="apm_cardinality_grouping_total", **view_kwargs))
+        views.append(View(instrument_name="apm_request_time_breakdown_milliseconds_total", **view_kwargs))
 
     if resource is None:
         res_attrs: Dict[str, Any] = {}
@@ -639,6 +752,55 @@ def record_cardinality_grouping(
         service=service,
         scope=scope,
         cause=cause,
+        project_name=project_name,
+        cluster_name=cluster_name,
+    )
+
+
+def record_request_time_breakdown(
+    *,
+    breakdown: Dict[Tuple[str, str, str], float],
+    project_name: Optional[str] = None,
+    cluster_name: Optional[str] = None,
+) -> None:
+    """Record exact per-request time breakdown milliseconds using the active recorder.
+
+    Idempotent and safe: if no recorder is active or disabled, this is a no-op.
+    """
+    recorder = _ACTIVE_RECORDER
+    if recorder is None:
+        return
+
+    if recorder.config and recorder.config.disabled:
+        return
+
+    recorder.record_request_time_breakdown(
+        breakdown=breakdown,
+        project_name=project_name,
+        cluster_name=cluster_name,
+    )
+
+
+def record_request_time_breakdown_dropped(
+    *,
+    reason: str,
+    count: int = 1,
+    normalized_service: Optional[str] = None,
+    project_name: Optional[str] = None,
+    cluster_name: Optional[str] = None,
+) -> None:
+    """Record dropped breakdown intervals or evicted span-parent links using the active recorder."""
+    recorder = _ACTIVE_RECORDER
+    if recorder is None:
+        return
+
+    if recorder.config and recorder.config.disabled:
+        return
+
+    recorder.record_request_time_breakdown_dropped(
+        reason=reason,
+        count=count,
+        normalized_service=normalized_service,
         project_name=project_name,
         cluster_name=cluster_name,
     )
