@@ -449,7 +449,7 @@
                 "value": [
                   {
                     "title": "Open ${__data.fields.Service} Dashboard",
-                    "url": "/d/generic-service-overview?var-service=${__data.fields.normalized_service}&var-db_instance=${__data.fields.db_instance}&var-db_pool=${__data.fields.db_connection_pool}&${project:queryparam}&${cluster:queryparam}&${server:queryparam}&${__url_time_range}"
+                    "url": "/d/generic-service-overview?var-service=${__data.fields.normalized_service}&var-db_instance=${__data.fields.db_instance}&${project:queryparam}&${cluster:queryparam}&${server:queryparam}&${__url_time_range}"
                   }
                 ]
               },
