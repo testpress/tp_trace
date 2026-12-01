@@ -54,7 +54,13 @@ assert.equal(typeof helpers.enrichIssue, 'function');
 const enrichedC = helpers.enrichIssue({'Value #C': 600, project_name: 'test', cluster_name: 'dev'});
 assert.equal(enrichedC.TargetUrl, '/d/generic-service-overview?var-service=django&');
 assert.equal(new URL(helpers.issueUrl(enrichedC), 'http://grafana').pathname, '/d/generic-service-overview');
+const enrichedE = helpers.enrichIssue({issue: 'E', 'Value #E': 2.5, project_name: 'test', cluster_name: 'dev'});
+const enrichedF = helpers.enrichIssue({issue: 'F', 'Value #E': 2.5, 'Value #F': 3.0, project_name: 'test', cluster_name: 'dev'});
+assert.equal(enrichedE.Service, 'PostgreSQL');
+assert.equal(enrichedF.Service, 'Redis');
 """
     subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
     assert '{{issueUrl this}}' in panel['options']['content']
     assert '{{#with (enrichIssue this)}}' in panel['options']['content']
+    for target in panel['targets']:
+        assert f'"issue", "{target["refId"]}"' in target['expr']
