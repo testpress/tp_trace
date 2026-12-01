@@ -308,9 +308,10 @@ class RedMetricsRecorder:
                     "metric_source": "tp_trace_sdk",
                 }
                 key = tuple(sorted((str(k), str(v)) for k, v in attributes.items()))
+                is_core_django = svc == "django" and not inst and not db_pool
                 with self._metric_series_lock:
                     if key not in self._breakdown_series:
-                        if len(self._breakdown_series) < self.metric_cardinality_limit:
+                        if is_core_django or len(self._breakdown_series) < self.metric_cardinality_limit:
                             self._breakdown_series.add(key)
                             self._breakdown_owners.add(owner)
                         else:

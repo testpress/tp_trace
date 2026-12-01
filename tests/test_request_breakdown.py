@@ -294,5 +294,21 @@ def test_record_request_time_breakdown_enforces_cardinality_limit():
         assert deps == {"django", "postgres / default", "__other__"}
         overflow_dp = next(dp for dp in breakdown_points if dp.attributes["dependency"] == "__other__")
         assert abs(overflow_dp.value - 12.0) < 1e-6
+
+        # Even when the limit is already saturated, core "django" for a new project/cluster is never collapsed into __other__.
+        recorder.record_request_time_breakdown(
+            breakdown={("django", "", ""): 15.0},
+            project_name="other-proj",
+            cluster_name="prod",
+        )
+        metrics_data = reader.get_metrics_data()
+        other_proj_django = [
+            dp for rm in metrics_data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics
+            if m.name == "apm_request_time_breakdown_milliseconds_total"
+            for dp in m.data.data_points
+            if dp.attributes.get("project_name") == "other-proj" and dp.attributes.get("normalized_service") == "django"
+        ]
+        assert len(other_proj_django) == 1
+        assert abs(other_proj_django[0].value - 15.0) < 1e-6
     finally:
         recorder.shutdown()
