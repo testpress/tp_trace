@@ -312,3 +312,57 @@ def test_record_request_time_breakdown_enforces_cardinality_limit():
         assert abs(other_proj_django[0].value - 15.0) < 1e-6
     finally:
         recorder.shutdown()
+
+
+def test_request_breakdown_emits_dropped_metrics_for_caps():
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from tp_trace.config import SDKConfig
+    from tp_trace.metrics import create_red_metrics_recorder, set_metrics_recorder
+
+    reader = InMemoryMetricReader()
+    cfg = SDKConfig(project_name="proj", cluster_name="dev")
+    recorder = create_red_metrics_recorder(config=cfg, metric_readers=[reader])
+    set_metrics_recorder(recorder)
+
+    processor = RequestBreakdownSpanProcessor(max_intervals_per_request=2, max_span_parents=2)
+    provider = TracerProvider()
+    provider.add_span_processor(processor)
+    tracer = provider.get_tracer("test")
+
+    try:
+        with tracer.start_as_current_span(
+            "GET /api/heavy",
+            kind=trace.SpanKind.SERVER,
+            attributes={"normalized.service": "django", "normalized.operation": "django.view.heavy"},
+        ):
+            for idx in range(4):
+                with tracer.start_as_current_span(
+                    f"db-{idx}",
+                    kind=trace.SpanKind.CLIENT,
+                    attributes={"normalized.service": "postgres", "db.instance": "default"},
+                ):
+                    pass
+
+            # Concurrent nested spans saturate max_span_parents=2 and trigger eviction.
+            with tracer.start_as_current_span("nested-1"):
+                with tracer.start_as_current_span("nested-2"):
+                    with tracer.start_as_current_span("nested-3"):
+                        pass
+
+        metrics_data = reader.get_metrics_data()
+        dropped_by_reason = {}
+        for rm in metrics_data.resource_metrics:
+            for sm in rm.scope_metrics:
+                for metric in sm.metrics:
+                    if metric.name == "apm_request_time_breakdown_dropped_total":
+                        for dp in metric.data.data_points:
+                            reason = dp.attributes.get("reason")
+                            dropped_by_reason[reason] = dropped_by_reason.get(reason, 0) + dp.value
+
+        assert dropped_by_reason.get("interval_cap") == 2
+        assert dropped_by_reason.get("parent_map_eviction") == 1
+    finally:
+        provider.shutdown()
+        recorder.shutdown()
+        set_metrics_recorder(None)

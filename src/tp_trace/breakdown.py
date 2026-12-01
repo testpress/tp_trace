@@ -153,6 +153,7 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
         self,
         max_active_requests: int = _MAX_ACTIVE_REQUESTS,
         max_intervals_per_request: int = _MAX_INTERVALS_PER_REQUEST,
+        max_span_parents: int = _MAX_SPAN_PARENTS,
     ) -> None:
         self._lock = threading.Lock()
         self._server_buckets: Dict[int, _RequestBucket] = {}
@@ -160,6 +161,7 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
         self._span_parents: Dict[int, int] = {}
         self._max_active_requests = max(1, int(max_active_requests))
         self._max_intervals_per_request = max(1, int(max_intervals_per_request))
+        self._max_span_parents = max(1, int(max_span_parents))
 
     def _decrement_trace_count_locked(self, trace_id: int) -> None:
         rem = self._active_trace_counts.get(trace_id, 0) - 1
@@ -168,12 +170,15 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
         else:
             self._active_trace_counts.pop(trace_id, None)
 
-    def _track_parent_locked(self, span_id: int, parent_span_id: int) -> None:
+    def _track_parent_locked(self, span_id: int, parent_span_id: int) -> bool:
         if not parent_span_id:
-            return
-        if len(self._span_parents) >= _MAX_SPAN_PARENTS:
+            return False
+        evicted = False
+        if len(self._span_parents) >= self._max_span_parents:
             self._span_parents.pop(next(iter(self._span_parents)))
+            evicted = True
         self._span_parents[span_id] = parent_span_id
+        return evicted
 
     def _find_nearest_server_bucket_locked(self, span_id: int, direct_parent_id: int) -> Optional[_RequestBucket]:
         curr = direct_parent_id or self._span_parents.get(span_id, 0)
@@ -197,6 +202,7 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
             kind = _get_span_kind(span)
             parent_span_id = _get_parent_span_id(span, parent_context)
 
+            evicted_parent = False
             with self._lock:
                 if kind == SpanKind.SERVER:
                     if span_id not in self._server_buckets:
@@ -205,9 +211,14 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
                             self._decrement_trace_count_locked(oldest.trace_id)
                         self._server_buckets[span_id] = _RequestBucket(trace_id=trace_id)
                         self._active_trace_counts[trace_id] = self._active_trace_counts.get(trace_id, 0) + 1
-                    self._track_parent_locked(span_id, parent_span_id)
+                    evicted_parent = self._track_parent_locked(span_id, parent_span_id)
                 elif trace_id in self._active_trace_counts:
-                    self._track_parent_locked(span_id, parent_span_id)
+                    evicted_parent = self._track_parent_locked(span_id, parent_span_id)
+
+            if evicted_parent:
+                from tp_trace.metrics import record_request_time_breakdown_dropped
+
+                record_request_time_breakdown_dropped(reason="parent_map_eviction", count=1)
         except Exception:
             logger.debug("tp_trace: RequestBreakdownSpanProcessor.on_start failed", exc_info=True)
 
@@ -292,6 +303,14 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
                 norm_op or span_id,
                 bucket.dropped_intervals,
                 self._max_intervals_per_request,
+            )
+            from tp_trace.metrics import record_request_time_breakdown_dropped
+
+            record_request_time_breakdown_dropped(
+                reason="interval_cap",
+                count=bucket.dropped_intervals,
+                project_name=attrs.get("project_name"),
+                cluster_name=attrs.get("cluster_name"),
             )
 
         start_ns = getattr(span, "start_time", None)

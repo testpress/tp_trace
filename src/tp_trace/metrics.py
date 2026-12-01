@@ -126,6 +126,11 @@ class RedMetricsRecorder:
             description="Exact per-request time breakdown across Django and downstream dependencies in milliseconds",
             unit="1",
         )
+        self.request_time_breakdown_dropped_total: Counter = self.meter.create_counter(
+            name="apm_request_time_breakdown_dropped_total",
+            description="Total client intervals or span-parent links dropped by RequestBreakdownSpanProcessor",
+            unit="1",
+        )
         try:
             self.cardinality_tracked_gauge = self.meter.create_observable_gauge(
                 name="apm_cardinality_tracked",
@@ -336,6 +341,31 @@ class RedMetricsRecorder:
                 self.request_time_breakdown_ms.add(float(duration_ms), attributes)
         except Exception as exc:
             logger.debug("Failed to record request time breakdown: %s", exc)
+
+    def record_request_time_breakdown_dropped(
+        self,
+        *,
+        reason: str,
+        count: int = 1,
+        project_name: Optional[str] = None,
+        cluster_name: Optional[str] = None,
+    ) -> None:
+        """Record dropped breakdown intervals or evicted span-parent links."""
+        try:
+            if count <= 0:
+                return
+            cfg = self.config
+            resolved_project = str(project_name or (cfg.project_name if cfg else None) or "default")
+            resolved_cluster = str(cluster_name or (cfg.cluster_name if cfg else None) or "")
+            attributes: Dict[str, Any] = {
+                "project_name": resolved_project,
+                "cluster_name": resolved_cluster,
+                "reason": str(reason or "unknown"),
+                "metric_source": "tp_trace_sdk",
+            }
+            self.request_time_breakdown_dropped_total.add(int(count), attributes)
+        except Exception as exc:
+            logger.debug("Failed to record dropped breakdown count: %s", exc)
 
     def record_request(
         self,
@@ -743,6 +773,29 @@ def record_request_time_breakdown(
 
     recorder.record_request_time_breakdown(
         breakdown=breakdown,
+        project_name=project_name,
+        cluster_name=cluster_name,
+    )
+
+
+def record_request_time_breakdown_dropped(
+    *,
+    reason: str,
+    count: int = 1,
+    project_name: Optional[str] = None,
+    cluster_name: Optional[str] = None,
+) -> None:
+    """Record dropped breakdown intervals or evicted span-parent links using the active recorder."""
+    recorder = _ACTIVE_RECORDER
+    if recorder is None:
+        return
+
+    if recorder.config and recorder.config.disabled:
+        return
+
+    recorder.record_request_time_breakdown_dropped(
+        reason=reason,
+        count=count,
         project_name=project_name,
         cluster_name=cluster_name,
     )
