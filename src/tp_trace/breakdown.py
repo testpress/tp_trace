@@ -203,22 +203,27 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
             parent_span_id = _get_parent_span_id(span, parent_context)
 
             evicted_parent = False
+            evicted_bucket = False
             with self._lock:
                 if kind == SpanKind.SERVER:
                     if span_id not in self._server_buckets:
                         if len(self._server_buckets) >= self._max_active_requests:
                             oldest = self._server_buckets.pop(next(iter(self._server_buckets)))
                             self._decrement_trace_count_locked(oldest.trace_id)
+                            evicted_bucket = True
                         self._server_buckets[span_id] = _RequestBucket(trace_id=trace_id)
                         self._active_trace_counts[trace_id] = self._active_trace_counts.get(trace_id, 0) + 1
                     evicted_parent = self._track_parent_locked(span_id, parent_span_id)
                 elif trace_id in self._active_trace_counts:
                     evicted_parent = self._track_parent_locked(span_id, parent_span_id)
 
-            if evicted_parent:
+            if evicted_parent or evicted_bucket:
                 from tp_trace.metrics import record_request_time_breakdown_dropped
 
-                record_request_time_breakdown_dropped(reason="parent_map_eviction", count=1)
+                if evicted_parent:
+                    record_request_time_breakdown_dropped(reason="parent_map_eviction", count=1)
+                if evicted_bucket:
+                    record_request_time_breakdown_dropped(reason="server_bucket_eviction", count=1)
         except Exception:
             logger.debug("tp_trace: RequestBreakdownSpanProcessor.on_start failed", exc_info=True)
 
@@ -309,6 +314,7 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
             record_request_time_breakdown_dropped(
                 reason="interval_cap",
                 count=bucket.dropped_intervals,
+                normalized_service=norm_svc,
                 project_name=attrs.get("project_name"),
                 cluster_name=attrs.get("cluster_name"),
             )

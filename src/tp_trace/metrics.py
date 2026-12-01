@@ -347,6 +347,7 @@ class RedMetricsRecorder:
         *,
         reason: str,
         count: int = 1,
+        normalized_service: Optional[str] = None,
         project_name: Optional[str] = None,
         cluster_name: Optional[str] = None,
     ) -> None:
@@ -360,6 +361,7 @@ class RedMetricsRecorder:
             attributes: Dict[str, Any] = {
                 "project_name": resolved_project,
                 "cluster_name": resolved_cluster,
+                "normalized_service": str(normalized_service or "django"),
                 "reason": str(reason or "unknown"),
                 "metric_source": "tp_trace_sdk",
             }
@@ -782,6 +784,7 @@ def record_request_time_breakdown_dropped(
     *,
     reason: str,
     count: int = 1,
+    normalized_service: Optional[str] = None,
     project_name: Optional[str] = None,
     cluster_name: Optional[str] = None,
 ) -> None:
@@ -796,6 +799,7 @@ def record_request_time_breakdown_dropped(
     recorder.record_request_time_breakdown_dropped(
         reason=reason,
         count=count,
+        normalized_service=normalized_service,
         project_name=project_name,
         cluster_name=cluster_name,
     )

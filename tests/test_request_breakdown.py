@@ -325,7 +325,11 @@ def test_request_breakdown_emits_dropped_metrics_for_caps():
     recorder = create_red_metrics_recorder(config=cfg, metric_readers=[reader])
     set_metrics_recorder(recorder)
 
-    processor = RequestBreakdownSpanProcessor(max_intervals_per_request=2, max_span_parents=2)
+    processor = RequestBreakdownSpanProcessor(
+        max_active_requests=1,
+        max_intervals_per_request=2,
+        max_span_parents=2,
+    )
     provider = TracerProvider()
     provider.add_span_processor(processor)
     tracer = provider.get_tracer("test")
@@ -350,18 +354,35 @@ def test_request_breakdown_emits_dropped_metrics_for_caps():
                     with tracer.start_as_current_span("nested-3"):
                         pass
 
+        # Two concurrent SERVER spans saturate max_active_requests=1 and evict the first bucket.
+        with tracer.start_as_current_span(
+            "GET /api/outer",
+            kind=trace.SpanKind.SERVER,
+            attributes={"normalized.service": "django", "normalized.operation": "django.view.outer"},
+        ):
+            with tracer.start_as_current_span(
+                "GET /api/concurrent",
+                kind=trace.SpanKind.SERVER,
+                attributes={"normalized.service": "django", "normalized.operation": "django.view.concurrent"},
+            ):
+                pass
+
         metrics_data = reader.get_metrics_data()
         dropped_by_reason = {}
+        seen_services = set()
         for rm in metrics_data.resource_metrics:
             for sm in rm.scope_metrics:
                 for metric in sm.metrics:
                     if metric.name == "apm_request_time_breakdown_dropped_total":
                         for dp in metric.data.data_points:
                             reason = dp.attributes.get("reason")
+                            seen_services.add(dp.attributes.get("normalized_service"))
                             dropped_by_reason[reason] = dropped_by_reason.get(reason, 0) + dp.value
 
+        assert seen_services == {"django"}
         assert dropped_by_reason.get("interval_cap") == 2
         assert dropped_by_reason.get("parent_map_eviction") == 1
+        assert dropped_by_reason.get("server_bucket_eviction") == 1
     finally:
         provider.shutdown()
         recorder.shutdown()
