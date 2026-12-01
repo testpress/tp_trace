@@ -30,122 +30,6 @@ class _RequestBucket:
         self.dropped_intervals = 0
 
 
-def _get_span_context(span: Any) -> Any:
-    ctx = getattr(span, "context", None)
-    if ctx is None and hasattr(span, "get_span_context"):
-        try:
-            ctx = span.get_span_context()
-        except Exception:
-            ctx = None
-    return ctx
-
-
-def _get_parent_span_id(span: Any, parent_context: Optional[Any] = None) -> int:
-    parent = getattr(span, "parent", None)
-    pid = getattr(parent, "span_id", 0) if parent is not None else 0
-    if pid:
-        return int(pid)
-    if parent_context is not None:
-        try:
-            pid = getattr(get_current_span(parent_context).get_span_context(), "span_id", 0)
-            if pid:
-                return int(pid)
-        except Exception:
-            pass
-    return 0
-
-
-def _get_span_kind(span: Any) -> Any:
-    kind = getattr(span, "kind", None)
-    return getattr(span, "_kind", None) if kind is None else kind
-
-
-def _normalize_dependency_service(attrs: Dict[str, Any]) -> str:
-    svc = (
-        attrs.get("normalized.service")
-        or attrs.get("peer.service")
-        or attrs.get("db.system")
-        or attrs.get("rpc.system")
-        or attrs.get("component")
-        or ""
-    )
-    svc_str = str(svc).strip()
-    if svc_str == "postgresql":
-        return "postgres"
-    if svc_str == "aws-api":
-        return "aws-s3"
-    return svc_str
-
-
-def compute_request_breakdown(
-    request_start_ns: int,
-    request_end_ns: int,
-    intervals: List[SpanInterval],
-) -> Dict[BreakdownKey, float]:
-    """Compute exact per-component millisecond breakdown for one request.
-
-    Uses an O(N log N) event sweep over clamped child CLIENT intervals so
-    concurrent or overlapping calls never exceed 100% of the request duration.
-    Overlapped segments are split equally across active child intervals, and
-    remaining wall-clock time is attributed to ``("django", "", "")``.
-    """
-    total_ns = request_end_ns - request_start_ns
-    if total_ns <= 0:
-        return {}
-
-    events: List[Tuple[int, int, BreakdownKey]] = []
-    for start_ns, end_ns, svc, db_inst, db_pool in intervals:
-        s = max(start_ns, request_start_ns)
-        e = min(end_ns, request_end_ns)
-        if e > s:
-            key: BreakdownKey = (svc, db_inst, db_pool)
-            events.append((s, 1, key))
-            events.append((e, -1, key))
-
-    if not events:
-        return {("django", "", ""): total_ns / 1_000_000.0}
-
-    events.sort(key=lambda ev: ev[0])
-
-    active_counts: Dict[BreakdownKey, int] = {}
-    total_active = 0
-    ns_by_key: Dict[BreakdownKey, float] = {}
-    total_dep_ns = 0
-    n_events = len(events)
-    idx = 0
-    prev_t: Optional[int] = None
-
-    while idx < n_events:
-        curr_t = events[idx][0]
-        if prev_t is not None and curr_t > prev_t and total_active > 0:
-            seg_len = curr_t - prev_t
-            total_dep_ns += seg_len
-            share = seg_len / float(total_active)
-            for key, cnt in active_counts.items():
-                ns_by_key[key] = ns_by_key.get(key, 0.0) + share * cnt
-
-        while idx < n_events and events[idx][0] == curr_t:
-            _, delta, key = events[idx]
-            new_cnt = active_counts.get(key, 0) + delta
-            if new_cnt > 0:
-                active_counts[key] = new_cnt
-            else:
-                active_counts.pop(key, None)
-            total_active += delta
-            idx += 1
-
-        prev_t = curr_t
-
-    django_ns = max(total_ns - total_dep_ns, 0)
-    result: Dict[BreakdownKey, float] = {}
-    if django_ns > 0:
-        result[("django", "", "")] = django_ns / 1_000_000.0
-    for key, dep_ns in ns_by_key.items():
-        if dep_ns > 0:
-            result[key] = dep_ns / 1_000_000.0
-    return result
-
-
 class RequestBreakdownSpanProcessor(SpanProcessor):
     """Track child CLIENT span intervals per Django SERVER request and emit exact breakdown metrics."""
 
@@ -162,34 +46,6 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
         self._max_active_requests = max(1, int(max_active_requests))
         self._max_intervals_per_request = max(1, int(max_intervals_per_request))
         self._max_span_parents = max(1, int(max_span_parents))
-
-    def _decrement_trace_count_locked(self, trace_id: int) -> None:
-        rem = self._active_trace_counts.get(trace_id, 0) - 1
-        if rem > 0:
-            self._active_trace_counts[trace_id] = rem
-        else:
-            self._active_trace_counts.pop(trace_id, None)
-
-    def _track_parent_locked(self, span_id: int, parent_span_id: int) -> bool:
-        if not parent_span_id:
-            return False
-        evicted = False
-        if len(self._span_parents) >= self._max_span_parents:
-            self._span_parents.pop(next(iter(self._span_parents)))
-            evicted = True
-        self._span_parents[span_id] = parent_span_id
-        return evicted
-
-    def _find_nearest_server_bucket_locked(self, span_id: int, direct_parent_id: int) -> Optional[_RequestBucket]:
-        curr = direct_parent_id or self._span_parents.get(span_id, 0)
-        for _ in range(_MAX_ANCESTOR_HOPS):
-            if not curr:
-                return None
-            bucket = self._server_buckets.get(curr)
-            if bucket is not None:
-                return bucket
-            curr = self._span_parents.get(curr, 0)
-        return None
 
     def on_start(self, span: Span, parent_context: Optional[Any] = None) -> None:
         try:
@@ -245,6 +101,15 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
                     self._span_parents.pop(span_id, None)
         except Exception:
             logger.debug("tp_trace: RequestBreakdownSpanProcessor.on_end failed", exc_info=True)
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._server_buckets.clear()
+            self._active_trace_counts.clear()
+            self._span_parents.clear()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return True
 
     def _record_client_span(self, trace_id: int, span_id: int, span: ReadableSpan) -> None:
         direct_parent_id = _get_parent_span_id(span)
@@ -336,11 +201,146 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
             cluster_name=attrs.get("cluster_name"),
         )
 
-    def shutdown(self) -> None:
-        with self._lock:
-            self._server_buckets.clear()
-            self._active_trace_counts.clear()
-            self._span_parents.clear()
+    def _find_nearest_server_bucket_locked(self, span_id: int, direct_parent_id: int) -> Optional[_RequestBucket]:
+        curr = direct_parent_id or self._span_parents.get(span_id, 0)
+        for _ in range(_MAX_ANCESTOR_HOPS):
+            if not curr:
+                return None
+            bucket = self._server_buckets.get(curr)
+            if bucket is not None:
+                return bucket
+            curr = self._span_parents.get(curr, 0)
+        return None
 
-    def force_flush(self, timeout_millis: int = 30000) -> bool:
-        return True
+    def _track_parent_locked(self, span_id: int, parent_span_id: int) -> bool:
+        if not parent_span_id:
+            return False
+        evicted = False
+        if len(self._span_parents) >= self._max_span_parents:
+            self._span_parents.pop(next(iter(self._span_parents)))
+            evicted = True
+        self._span_parents[span_id] = parent_span_id
+        return evicted
+
+    def _decrement_trace_count_locked(self, trace_id: int) -> None:
+        rem = self._active_trace_counts.get(trace_id, 0) - 1
+        if rem > 0:
+            self._active_trace_counts[trace_id] = rem
+        else:
+            self._active_trace_counts.pop(trace_id, None)
+
+
+def compute_request_breakdown(
+    request_start_ns: int,
+    request_end_ns: int,
+    intervals: List[SpanInterval],
+) -> Dict[BreakdownKey, float]:
+    """Compute exact per-component millisecond breakdown for one request.
+
+    Uses an O(N log N) event sweep over clamped child CLIENT intervals so
+    concurrent or overlapping calls never exceed 100% of the request duration.
+    Overlapped segments are split equally across active child intervals, and
+    remaining wall-clock time is attributed to ``("django", "", "")``.
+    """
+    total_ns = request_end_ns - request_start_ns
+    if total_ns <= 0:
+        return {}
+
+    events: List[Tuple[int, int, BreakdownKey]] = []
+    for start_ns, end_ns, svc, db_inst, db_pool in intervals:
+        s = max(start_ns, request_start_ns)
+        e = min(end_ns, request_end_ns)
+        if e > s:
+            key: BreakdownKey = (svc, db_inst, db_pool)
+            events.append((s, 1, key))
+            events.append((e, -1, key))
+
+    if not events:
+        return {("django", "", ""): total_ns / 1_000_000.0}
+
+    events.sort(key=lambda ev: ev[0])
+
+    active_counts: Dict[BreakdownKey, int] = {}
+    total_active = 0
+    ns_by_key: Dict[BreakdownKey, float] = {}
+    total_dep_ns = 0
+    n_events = len(events)
+    idx = 0
+    prev_t: Optional[int] = None
+
+    while idx < n_events:
+        curr_t = events[idx][0]
+        if prev_t is not None and curr_t > prev_t and total_active > 0:
+            seg_len = curr_t - prev_t
+            total_dep_ns += seg_len
+            share = seg_len / float(total_active)
+            for key, cnt in active_counts.items():
+                ns_by_key[key] = ns_by_key.get(key, 0.0) + share * cnt
+
+        while idx < n_events and events[idx][0] == curr_t:
+            _, delta, key = events[idx]
+            new_cnt = active_counts.get(key, 0) + delta
+            if new_cnt > 0:
+                active_counts[key] = new_cnt
+            else:
+                active_counts.pop(key, None)
+            total_active += delta
+            idx += 1
+
+        prev_t = curr_t
+
+    django_ns = max(total_ns - total_dep_ns, 0)
+    result: Dict[BreakdownKey, float] = {}
+    if django_ns > 0:
+        result[("django", "", "")] = django_ns / 1_000_000.0
+    for key, dep_ns in ns_by_key.items():
+        if dep_ns > 0:
+            result[key] = dep_ns / 1_000_000.0
+    return result
+
+
+def _get_span_context(span: Any) -> Any:
+    ctx = getattr(span, "context", None)
+    if ctx is None and hasattr(span, "get_span_context"):
+        try:
+            ctx = span.get_span_context()
+        except Exception:
+            ctx = None
+    return ctx
+
+
+def _get_parent_span_id(span: Any, parent_context: Optional[Any] = None) -> int:
+    parent = getattr(span, "parent", None)
+    pid = getattr(parent, "span_id", 0) if parent is not None else 0
+    if pid:
+        return int(pid)
+    if parent_context is not None:
+        try:
+            pid = getattr(get_current_span(parent_context).get_span_context(), "span_id", 0)
+            if pid:
+                return int(pid)
+        except Exception:
+            pass
+    return 0
+
+
+def _get_span_kind(span: Any) -> Any:
+    kind = getattr(span, "kind", None)
+    return getattr(span, "_kind", None) if kind is None else kind
+
+
+def _normalize_dependency_service(attrs: Dict[str, Any]) -> str:
+    svc = (
+        attrs.get("normalized.service")
+        or attrs.get("peer.service")
+        or attrs.get("db.system")
+        or attrs.get("rpc.system")
+        or attrs.get("component")
+        or ""
+    )
+    svc_str = str(svc).strip()
+    if svc_str == "postgresql":
+        return "postgres"
+    if svc_str == "aws-api":
+        return "aws-s3"
+    return svc_str
