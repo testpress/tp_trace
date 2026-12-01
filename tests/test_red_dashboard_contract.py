@@ -843,6 +843,26 @@ def test_dependency_share_hides_panel_when_non_django_service_selected(tmp_path)
         evaluate(tmp_path, expr, series, [])
 
 
+def test_dependency_share_falls_back_to_span_duration_when_breakdown_metric_absent(tmp_path):
+    common = 'project_name="test",cluster_name="dev",instance="collector"'
+    legacy_series = [
+        {"series": f'apm_duration_milliseconds_sum{{{common},normalized_service="django",normalized_operation="GET /",span_kind="SPAN_KIND_SERVER",db_connection_pool="",db_instance=""}}', "values": "0+6000x31"},
+        {"series": f'apm_duration_milliseconds_sum{{{common},normalized_service="postgres",normalized_operation="SELECT",span_kind="SPAN_KIND_CLIENT",db_connection_pool="",db_instance="default"}}', "values": "0+2400x31"},
+        {"series": f'apm_duration_milliseconds_sum{{{common},normalized_service="redis",normalized_operation="GET",span_kind="SPAN_KIND_CLIENT",db_connection_pool="",db_instance=""}}', "values": "0+600x31"},
+    ]
+    evaluate(tmp_path, expression("Supporting Dashboards/service_overview.json", 11, "A"), legacy_series, [
+        {"labels": '{db_instance="default",dependency="postgres / default",normalized_service="postgres"}', "value": 40},
+    ])
+    evaluate(tmp_path, expression("Supporting Dashboards/service_overview.json", 11, "H"), legacy_series, [
+        {"labels": "{}", "value": 50},
+    ])
+    # Once breakdown metrics are present, a dependency with zero breakdown calls must not fall back to legacy metrics.
+    mixed_series = legacy_series + [
+        {"series": f'apm_request_time_breakdown_milliseconds_total{{{common},metric_source="tp_trace_sdk",worker_id="w1",normalized_service="django",db_instance="",db_connection_pool="",dependency="django"}}', "values": "0+6000x31"},
+    ]
+    evaluate(tmp_path, expression("Supporting Dashboards/service_overview.json", 11, "B"), mixed_series, [])
+
+
 @pytest.mark.parametrize("selected, expected", [("server-a", 2), ("server-b", 7), ("server-a|server-b", 9), (".*", 9)])
 def test_service_server_selection_isolates_collectors(tmp_path, selected, expected):
     expr = expression("Supporting Dashboards/service_overview.json", 6, "A").replace(
