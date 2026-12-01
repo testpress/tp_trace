@@ -295,6 +295,18 @@ def test_record_request_time_breakdown_enforces_cardinality_limit():
         overflow_dp = next(dp for dp in breakdown_points if dp.attributes["dependency"] == "__other__")
         assert abs(overflow_dp.value - 12.0) < 1e-6
 
+        grouping_points = [
+            dp
+            for rm in metrics_data.resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+            if m.name == "apm_cardinality_grouping_total"
+            for dp in m.data.data_points
+        ]
+        assert grouping_points
+        assert all(dp.attributes.get("scope") == "request_breakdown" for dp in grouping_points)
+        assert all(dp.attributes.get("cause") == "request_breakdown_series_limit" for dp in grouping_points)
+
         # Even when the limit is already saturated, core "django" for a new project/cluster is never collapsed into __other__.
         recorder.record_request_time_breakdown(
             breakdown={("django", "", ""): 15.0},

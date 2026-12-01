@@ -239,13 +239,14 @@ class RedMetricsRecorder:
                 worker_identity = get_process_worker_identity(prefix=self.worker_id_prefix)
                 self._cached_identity = (current_pid, worker_identity)
 
-            valid_scopes = {"operation", "route", "service", "metric_series", "repeated_queries"}
+            valid_scopes = {"operation", "route", "service", "metric_series", "repeated_queries", "request_breakdown"}
             valid_causes = {
                 "operation_limit",
                 "route_limit",
                 "service_limit",
                 "metric_series_limit",
                 "repeated_query_series_limit",
+                "request_breakdown_series_limit",
             }
             norm_scope = scope if scope in valid_scopes else "unknown"
             norm_cause = cause if cause in valid_causes else "unknown"
