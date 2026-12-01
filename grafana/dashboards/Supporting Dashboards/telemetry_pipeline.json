@@ -8495,7 +8495,7 @@
         "type": "query"
       },
       {
-        "allValue": ".*",
+        "allValue": null,
         "current": {
           "selected": true,
           "text": [
@@ -8509,14 +8509,14 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "query_result(max by (collector_alias) (last_over_time(up{source=\"otelcol-telemetry\"}[7d])))",
+        "definition": "query_result(max by (collector_alias) (last_over_time(up{source=\"otelcol-telemetry\",collector_alias!~\"cluster1_app[123]|cluster2_app[12]|bpala_classes_app1|staging1\"}[7d])))",
         "hide": 0,
         "includeAll": true,
         "label": "Collector",
         "multi": true,
         "name": "instance",
         "options": [],
-        "query": "query_result(max by (collector_alias) (last_over_time(up{source=\"otelcol-telemetry\"}[7d])))",
+        "query": "query_result(max by (collector_alias) (last_over_time(up{source=\"otelcol-telemetry\",collector_alias!~\"cluster1_app[123]|cluster2_app[12]|bpala_classes_app1|staging1\"}[7d])))",
         "refresh": 1,
         "regex": "/collector_alias=\"([^\"]+)\"/",
         "skipUrlSync": false,
