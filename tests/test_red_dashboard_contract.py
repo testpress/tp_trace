@@ -559,11 +559,11 @@ def test_collector_monitoring_distinguishes_grouping_from_stream_cap_drops(tmp_p
 
     series = [
         {
-            "series": 'apm_cardinality_grouping_total{collector_alias="dev",net_host_name="127.0.0.1",project_name="test",cluster_name="dev",normalized_service="django",scope="route",cause="route_limit",worker_id="w1"}',
+            "series": 'apm_cardinality_grouping_total{collector_alias="dev",server_address="127.0.0.1",project_name="test",cluster_name="dev",normalized_service="django",scope="route",cause="route_limit",worker_id="w1"}',
             "values": "0+60x31",
         },
         {
-            "series": 'otelcol_deltatocumulative_dropped_datapoints{collector_alias="dev",net_host_name="127.0.0.1",instance="dev-collector"}',
+            "series": 'otelcol_deltatocumulative_dropped_datapoints{collector_alias="dev",server_address="127.0.0.1",instance="dev-collector"}',
             "values": "0+120x31",
         },
     ]
@@ -571,17 +571,17 @@ def test_collector_monitoring_distinguishes_grouping_from_stream_cap_drops(tmp_p
     # Evaluate SDK grouping expression (60/60 = 1 req/s)
     evaluate(
         tmp_path,
-        expr_sdk.replace(" or (0 * max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\".*\"}))", ""),
+        expr_sdk.replace(" or (0 * max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\".*\"}))", ""),
         series,
-        [{"labels": '{collector_alias="dev",net_host_name="127.0.0.1"}', "value": 1}],
+        [{"labels": '{collector_alias="dev",server_address="127.0.0.1"}', "value": 1}],
     )
 
     # Evaluate Collector stream-cap drop expression (120/60 = 2 req/s)
     evaluate(
         tmp_path,
-        expr_col.replace(" or (0 * max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\".*\"}))", ""),
+        expr_col.replace(" or (0 * max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\".*\"}))", ""),
         series,
-        [{"labels": '{collector_alias="dev",net_host_name="127.0.0.1"}', "value": 2}],
+        [{"labels": '{collector_alias="dev",server_address="127.0.0.1"}', "value": 2}],
     )
 
 
@@ -593,7 +593,7 @@ def test_collector_status_reports_up_state(tmp_path):
 
     series = [
         {
-            "series": 'up{source="otelcol-telemetry",collector_alias="dev",net_host_name="127.0.0.1"}',
+            "series": 'up{source="otelcol-telemetry",collector_alias="dev",server_address="127.0.0.1"}',
             "values": "1x31",
         }
     ]
@@ -602,7 +602,7 @@ def test_collector_status_reports_up_state(tmp_path):
         tmp_path,
         expr_status,
         series,
-        [{"labels": '{collector_alias="dev",net_host_name="127.0.0.1"}', "value": 1}],
+        [{"labels": '{collector_alias="dev",server_address="127.0.0.1"}', "value": 1}],
     )
 
 
@@ -920,9 +920,9 @@ def test_collector_outage_keeps_identity_and_reports_missing_telemetry(tmp_path,
     evaluate(
         tmp_path,
         expression("Supporting Dashboards/telemetry_pipeline.json", 10, "Status"),
-        [{"series": 'up{source="otelcol-telemetry",collector_alias="dev",net_host_name="127.0.0.1"}',
+        [{"series": 'up{source="otelcol-telemetry",collector_alias="dev",server_address="127.0.0.1"}',
           "values": values}],
-        [{"labels": '{collector_alias="dev",net_host_name="127.0.0.1"}', "value": expected}],
+        [{"labels": '{collector_alias="dev",server_address="127.0.0.1"}', "value": expected}],
     )
 
 
