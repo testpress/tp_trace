@@ -790,7 +790,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "label_join(sum by (normalized_service, db_instance) (rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range])), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(label_replace(label_replace(sum(rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range])), \"ServiceKey\", \"PgBouncer\", \"\", \"\"), \"normalized_service\", \"postgres\", \"\", \"\"), \"db_connection_pool\", \"pgbouncer\", \"\", \"\")",
+          "expr": "label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(label_replace(label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\"), \"normalized_service\", \"postgres\", \"\", \"\"), \"db_connection_pool\", \"pgbouncer\", \"\", \"\")",
           "format": "table",
           "instant": true,
           "legendFormat": "Throughput",
@@ -803,7 +803,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "(sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) (rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\",error=\"true\"}[$__range])), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(sum(rate(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\",error=\"true\"}[$__range])), \"ServiceKey\", \"PgBouncer\", \"\", \"\")) or vector(0)",
+          "expr": "(sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\",error=\"true\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\",error=\"true\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")) or vector(0)",
           "format": "table",
           "instant": true,
           "legendFormat": "Errors/s",
@@ -816,7 +816,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (ServiceKey) (label_join(histogram_quantile(0.95, sum by (normalized_service, db_instance, le) (rate(apm_duration_milliseconds_bucket{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range]))), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(histogram_quantile(0.95, sum by (le) (rate(apm_duration_milliseconds_bucket{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range]))), \"ServiceKey\", \"PgBouncer\", \"\", \"\")",
+          "expr": "sum by (ServiceKey) (label_join(histogram_quantile(0.95, sum by (normalized_service, db_instance, le) (sum_over_time(apm:duration_milliseconds_bucket:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range]))), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(histogram_quantile(0.95, sum by (le) (sum_over_time(apm:duration_milliseconds_bucket:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range]))), \"ServiceKey\", \"PgBouncer\", \"\", \"\")",
           "format": "table",
           "instant": true,
           "legendFormat": "P95 Latency",
