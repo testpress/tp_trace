@@ -666,7 +666,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "(max by (net_host_name, collector_alias) (up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"} and (time() - timestamp(up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"}) < 90))) or (0 * max by (net_host_name, collector_alias) (last_over_time(up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"}[7d])) - 1)",
+          "expr": "(max by (server_address, collector_alias) (up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"} and (time() - timestamp(up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"}) < 90))) or ((0 * max by (server_address, collector_alias) (last_over_time(up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"}[7d])) - 1) unless on (collector_alias) (up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"} and (time() - timestamp(up{source=\"otelcol-telemetry\",collector_alias=~\"(${instance:pipe})\"}) < 90)))",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -680,7 +680,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (net_host_name, collector_alias) ((rate({__name__=~\"otelcol_process_cpu_seconds.*\", collector_alias=~\"(${instance:pipe})\"}[2m]) / 1.0) * 100)",
+          "expr": "max by (server_address, collector_alias) ((rate({__name__=~\"otelcol_process_cpu_seconds.*\", collector_alias=~\"(${instance:pipe})\"}[2m]) / 1.0) * 100)",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -694,7 +694,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_memory_rss(_bytes)?\",collector_alias=~\"(${instance:pipe})\"})",
+          "expr": "max by (server_address, collector_alias) ({__name__=~\"otelcol_process_memory_rss(_bytes)?\",collector_alias=~\"(${instance:pipe})\"})",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -708,7 +708,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (net_host_name, collector_alias) (rate({__name__=~\"otelcol_receiver_accepted_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "expr": "sum by (server_address, collector_alias) (rate({__name__=~\"otelcol_receiver_accepted_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -722,7 +722,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (net_host_name, collector_alias) (rate({__name__=~\"otelcol_exporter_sent_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "expr": "sum by (server_address, collector_alias) (rate({__name__=~\"otelcol_exporter_sent_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -736,7 +736,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (net_host_name, collector_alias) ((otelcol_exporter_queue_size{exporter=~\"(?i).*tempo.*\", collector_alias=~\"(${instance:pipe})\"} / otelcol_exporter_queue_capacity{exporter=~\"(?i).*tempo.*\", collector_alias=~\"(${instance:pipe})\"}) * 100) or (0 * max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "expr": "max by (server_address, collector_alias) ((otelcol_exporter_queue_size{exporter=~\"(?i).*tempo.*\", collector_alias=~\"(${instance:pipe})\"} / otelcol_exporter_queue_capacity{exporter=~\"(?i).*tempo.*\", collector_alias=~\"(${instance:pipe})\"}) * 100) or (0 * max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -750,7 +750,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"})",
+          "expr": "max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"})",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -764,7 +764,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "max by (net_host_name, collector_alias) ((otelcol_deltatocumulative_streams_tracked{collector_alias=~\"(${instance:pipe})\"} / (otelcol_deltatocumulative_streams_limit{collector_alias=~\"(${instance:pipe})\"} or (0 * otelcol_deltatocumulative_streams_tracked{collector_alias=~\"(${instance:pipe})\"} + 50000))) * 100)",
+          "expr": "max by (server_address, collector_alias) ((otelcol_deltatocumulative_streams_tracked{collector_alias=~\"(${instance:pipe})\"} / (otelcol_deltatocumulative_streams_limit{collector_alias=~\"(${instance:pipe})\"} or (0 * otelcol_deltatocumulative_streams_tracked{collector_alias=~\"(${instance:pipe})\"} + 50000))) * 100)",
           "format": "table",
           "instant": true,
           "range": false,
@@ -776,7 +776,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (net_host_name, collector_alias) (rate(otelcol_deltatocumulative_dropped_datapoints{collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "expr": "sum by (server_address, collector_alias) (rate(otelcol_deltatocumulative_dropped_datapoints{collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
           "format": "table",
           "instant": true,
           "range": false,
@@ -788,7 +788,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (net_host_name, collector_alias) (rate(apm_cardinality_grouping_total{collector_alias=~\"(${instance:pipe})\"}[2m]) or rate(apm_calls_total{normalized_operation=\"__other__\"}[2m])) or (0 * max by (net_host_name, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "expr": "sum by (server_address, collector_alias) (rate(apm_cardinality_grouping_total{collector_alias=~\"(${instance:pipe})\"}[2m]) or rate(apm_calls_total{normalized_operation=\"__other__\"}[2m])) or (0 * max by (server_address, collector_alias) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
           "format": "table",
           "instant": true,
           "range": false,
@@ -809,7 +809,7 @@
             },
             "indexByName": {
               "collector_alias": 0,
-              "net_host_name": 1,
+              "server_address": 1,
               "Value #Status": 2,
               "Value #CPU": 3,
               "Value #Memory": 4,
@@ -823,7 +823,7 @@
             },
             "renameByName": {
               "collector_alias": "Alias",
-              "net_host_name": "IP Address",
+              "server_address": "IP Address",
               "Value #Status": "Status",
               "Value #CPU": "CPU",
               "Value #Memory": "Memory (RSS)",
@@ -1074,8 +1074,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "(sum by (collector_alias, net_host_name) (rate({__name__=~\"otelcol_process_cpu_seconds.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) / 1.0) * 100",
-          "legendFormat": "{{collector_alias}} ({{net_host_name}})",
+          "expr": "(sum by (collector_alias, server_address) (rate({__name__=~\"otelcol_process_cpu_seconds.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) / 1.0) * 100",
+          "legendFormat": "{{collector_alias}} ({{server_address}})",
           "range": true,
           "refId": "A",
           "exemplar": false
@@ -1169,8 +1169,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (collector_alias, net_host_name) (rate({__name__=~\"otelcol_receiver_accepted_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * sum by (collector_alias, net_host_name) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
-          "legendFormat": "{{collector_alias}} ({{net_host_name}})",
+          "expr": "sum by (collector_alias, server_address) (rate({__name__=~\"otelcol_receiver_accepted_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * sum by (collector_alias, server_address) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "legendFormat": "{{collector_alias}} ({{server_address}})",
           "range": true,
           "refId": "A",
           "exemplar": false
@@ -1264,8 +1264,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (collector_alias, net_host_name) (rate({__name__=~\"otelcol_exporter_sent_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * sum by (collector_alias, net_host_name) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
-          "legendFormat": "{{collector_alias}} ({{net_host_name}})",
+          "expr": "sum by (collector_alias, server_address) (rate({__name__=~\"otelcol_exporter_sent_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * sum by (collector_alias, server_address) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "legendFormat": "{{collector_alias}} ({{server_address}})",
           "range": true,
           "refId": "A",
           "exemplar": false
@@ -1362,8 +1362,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum by (collector_alias, net_host_name) (rate({__name__=~\"otelcol_processor_dropped_spans.*|otelcol_receiver_refused_spans.*|otelcol_exporter_send_failed_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * sum by (collector_alias, net_host_name) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
-          "legendFormat": "{{collector_alias}} ({{net_host_name}})",
+          "expr": "sum by (collector_alias, server_address) (rate({__name__=~\"otelcol_processor_dropped_spans.*|otelcol_receiver_refused_spans.*|otelcol_exporter_send_failed_spans.*\", collector_alias=~\"(${instance:pipe})\"}[2m])) or (0 * sum by (collector_alias, server_address) ({__name__=~\"otelcol_process_uptime(_seconds)?_total\",collector_alias=~\"(${instance:pipe})\"}))",
+          "legendFormat": "{{collector_alias}} ({{server_address}})",
           "range": true,
           "refId": "A",
           "exemplar": false
