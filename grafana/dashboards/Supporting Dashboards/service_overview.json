@@ -816,7 +816,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "(histogram_quantile(0.5, sum by (le) ((rate(apm_duration_milliseconds_bucket{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]) or rate(apm_duration_milliseconds_bucket{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]))))) or vector(0)",
+          "expr": "(histogram_quantile(0.5, sum by (le) ((sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]) or sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]))))) or vector(0)",
           "legendFormat": "P50 Latency",
           "range": true,
           "refId": "A"
@@ -828,7 +828,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "(histogram_quantile(0.95, sum by (le) ((rate(apm_duration_milliseconds_bucket{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]) or rate(apm_duration_milliseconds_bucket{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]))))) or vector(0)",
+          "expr": "(histogram_quantile(0.95, sum by (le) ((sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]) or sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]))))) or vector(0)",
           "legendFormat": "P95 Latency",
           "range": true,
           "refId": "B"
@@ -840,7 +840,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "(histogram_quantile(0.99, sum by (le) ((rate(apm_duration_milliseconds_bucket{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]) or rate(apm_duration_milliseconds_bucket{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]))))) or vector(0)",
+          "expr": "(histogram_quantile(0.99, sum by (le) ((sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]) or sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval]))))) or vector(0)",
           "legendFormat": "P99 Latency",
           "range": true,
           "refId": "C"
