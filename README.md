@@ -9,10 +9,8 @@
 ```text
 tp_trace/
 ├── src/tp_trace/       # Core Python SDK and framework integrations
-├── config/             # Shared Collector configuration (otel-collector.yaml)
-├── dev/                # Local development stack (docker-compose.yml and dev configs)
+├── dev/                # Local development stack (docker-compose.yml, otel-collector.yaml, dev configs)
 │   └── sample-app/     # Instrumented Django sample application and traffic generator
-├── ansible/            # Ansible playbooks and roles for fleet Collector deployment
 ├── grafana/            # Canonical Grafana dashboards and datasource provisioning
 ├── docs/               # Core documentation
 │   ├── 01-basics.md    # Observability concepts (traces, metrics, context propagation)
@@ -41,7 +39,7 @@ cp .env.example .env
 # 2. Set up host virtual environment and install development tools
 make install
 
-# 3. Validate shared configuration files
+# 3. Validate local Compose and Collector configuration files
 make check-config
 make check-collector-config
 
@@ -115,19 +113,15 @@ make nuke
 
 ---
 
-## Shared Telemetry Configuration (`config/`)
+## Local Telemetry Configuration (`dev/otel-collector.yaml`)
 
-To prevent drift between development and production, the canonical Collector configuration resides in `config/`:
-
-| File | Shared Usage |
-| --- | --- |
-| `config/otel-collector.yaml` | Mounted by local Compose; copied by Ansible to production application servers |
+The local OpenTelemetry Collector pipeline configuration lives in `dev/otel-collector.yaml` and is mounted by `dev/docker-compose.yml`.
 
 Local development service configurations for Tempo and Prometheus are synced dynamically from [testpress/observability-infra](https://github.com/testpress/observability-infra).
 
-The Collector uses `${env:VAR_NAME}` substitutions for endpoints and identities. Local Compose provides environment variables through `.env` and `dev/docker-compose.yml`, while Ansible injects inventory variables during fleet deployment.
+The Collector uses `${env:VAR_NAME}` substitutions for endpoints and identities. Local Compose provides environment variables through `.env` and `dev/docker-compose.yml`.
 
-To validate configuration syntax across environments:
+To validate configuration syntax locally:
 
 ```bash
 make check-config
@@ -152,5 +146,5 @@ make check-collector-config
 2. [Investigate application services in Grafana](grafana/dashboards/README.md)
    to diagnose slow requests, error spikes, and missing telemetry.
 
-For fleet Collector deployment, see the [Collector deployment guide](ansible/README.md).
+Fleet Collector deployment is managed in the `testpress` repository Ansible configuration.
 Central observability server infrastructure (Tempo, Prometheus, Loki, Grafana) is managed in `observability-infra`.

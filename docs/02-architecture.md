@@ -100,7 +100,7 @@ See the [Grafana dashboard guide](../grafana/dashboards/README.md) for investiga
 - Follow request instrumentation in [the Django integration](../src/tp_trace/integrations/django/).
 - Follow head sampling decisions in [the sampler](../src/tp_trace/sampler.py)
   and native metric recording in [the metrics module](../src/tp_trace/metrics.py).
-- Follow signal routing in [the Collector configuration](../config/otel-collector.yaml)
+- Follow signal routing in [the Collector configuration](../dev/otel-collector.yaml)
   and the queries in [the dashboard definitions](../grafana/dashboards/).
 
 Read the [code conventions](code-conventions.md) before changing instrumentation

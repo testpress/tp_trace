@@ -42,8 +42,7 @@ Collector configuration:
 - `tests/test_*.py`: SDK tests; `tests/conftest.py` provides shared setup.
 - `tests/e2e/`: explicit live-stack probes, outside ordinary pytest discovery.
 - `dev/sample-app/`: instrumented Django application and traffic generator.
-- `dev/`: local observability stack; root Makefile selects its Compose file explicitly.
-- `config/`: shared OpenTelemetry Collector configuration.
+- `dev/`: local observability stack and OpenTelemetry Collector configuration; root Makefile selects its Compose file explicitly.
 - `grafana/`: canonical dashboards and datasource provisioning.
 - `.agents/skills/`: repository skills for commit conventions, branch creation, debugging,
   and OpenTelemetry workflows. Use applicable skills without

@@ -161,7 +161,7 @@ def test_collector_spanmetrics_pipeline_and_filters():
     """All recording spans reach RED aggregation before independent storage filtering."""
     import yaml
 
-    cfg = yaml.safe_load((ROOT / "config/otel-collector.yaml").read_text())
+    cfg = yaml.safe_load((ROOT / "dev/otel-collector.yaml").read_text())
     pipelines = cfg["service"]["pipelines"]
     metrics = pipelines["traces/spanmetrics"]
     assert metrics["receivers"] == ["otlp"]
@@ -206,7 +206,7 @@ def test_shared_delta_pipeline_preserves_worker_streams():
 
     # Read native Collector environment fallbacks; validate actual expansion with
     # the pinned Collector binary in the explicit configuration check.
-    text = (ROOT / "config/otel-collector.yaml").read_text()
+    text = (ROOT / "dev/otel-collector.yaml").read_text()
     text = re.sub(r"\$\{env:[A-Z_]+(?::-([^}]*))?\}", lambda match: match.group(1) or "test", text)
     cfg = yaml.safe_load(text)
     processors = cfg["service"]["pipelines"]["metrics"]["processors"]
@@ -312,7 +312,7 @@ def test_institute_is_trace_only_and_does_not_filter_metric_queries():
             assert "institute" not in expr, path
         assert "${institute" not in text, path
         assert "institute" not in {v["name"] for v in dashboard.get("templating", {}).get("list", [])}, path
-    cfg = __import__("yaml").safe_load((ROOT / "config/otel-collector.yaml").read_text())
+    cfg = __import__("yaml").safe_load((ROOT / "dev/otel-collector.yaml").read_text())
     assert "resource/drop_metric_institute" not in cfg["service"]["pipelines"]["traces"]["processors"]
     assert "resource/drop_metric_institute" in cfg["service"]["pipelines"]["metrics"]["processors"]
 
