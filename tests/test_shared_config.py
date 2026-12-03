@@ -16,7 +16,7 @@ def test_local_services_mount_config_files():
     for service, target, source in (
         (local["tempo"], "/etc/tempo/tempo.yaml", "./.observability-infra/config/tempo.yaml"),
         (local["prometheus"], "/etc/prometheus/prometheus.yaml", "./.observability-infra/config/prometheus-local.yaml"),
-        (local["otel-collector"], "/etc/otelcol-contrib/config.yaml", "../config/otel-collector.yaml"),
+        (local["otel-collector"], "/etc/otelcol-contrib/config.yaml", "./otel-collector.yaml"),
     ):
         assert source + ":" + target + ":ro" in service["volumes"]
 
@@ -31,7 +31,7 @@ def test_local_collector_only_overrides_expected_environment():
 
 
 def test_health_listener_is_disabled_by_default_and_enabled_locally():
-    config = _yaml("config/otel-collector.yaml")
+    config = _yaml("dev/otel-collector.yaml")
     assert config["service"]["extensions"] == "${env:OTEL_COLLECTOR_EXTENSIONS:-[]}"
     local = _yaml("dev/docker-compose.yml")["services"]["otel-collector"]["environment"]
     assert yaml.safe_load(local["OTEL_COLLECTOR_EXTENSIONS"]) == ["health_check"]

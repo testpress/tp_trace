@@ -204,7 +204,7 @@ services:
       OTEL_COLLECTOR_ALIAS: dev
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     volumes:
-      - ../config/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
     depends_on:
       tempo:
         condition: service_healthy

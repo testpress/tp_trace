@@ -16,7 +16,7 @@ from smoke import eventually, request
 
 def is_spanmetrics_enabled() -> bool:
     try:
-        cfg = Path(__file__).resolve().parents[2] / "config" / "otel-collector.yaml"
+        cfg = Path(__file__).resolve().parents[2] / "dev" / "otel-collector.yaml"
         return "spanmetrics" in cfg.read_text()
     except Exception:
         return False
