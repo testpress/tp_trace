@@ -12,7 +12,6 @@ tp_trace/
 ├── config/             # Shared Collector configuration (otel-collector.yaml)
 ├── dev/                # Local development stack (docker-compose.yml and dev configs)
 │   └── sample-app/     # Instrumented Django sample application and traffic generator
-├── ansible/            # Ansible playbooks and roles for fleet Collector deployment
 ├── grafana/            # Canonical Grafana dashboards and datasource provisioning
 ├── docs/               # Core documentation
 │   ├── 01-basics.md    # Observability concepts (traces, metrics, context propagation)
@@ -121,11 +120,11 @@ To prevent drift between development and production, the canonical Collector con
 
 | File | Shared Usage |
 | --- | --- |
-| `config/otel-collector.yaml` | Mounted by local Compose; copied by Ansible to production application servers |
+| `config/otel-collector.yaml` | Mounted by local Compose; canonical Collector pipeline configuration |
 
 Local development service configurations for Tempo and Prometheus are synced dynamically from [testpress/observability-infra](https://github.com/testpress/observability-infra).
 
-The Collector uses `${env:VAR_NAME}` substitutions for endpoints and identities. Local Compose provides environment variables through `.env` and `dev/docker-compose.yml`, while Ansible injects inventory variables during fleet deployment.
+The Collector uses `${env:VAR_NAME}` substitutions for endpoints and identities. Local Compose provides environment variables through `.env` and `dev/docker-compose.yml`.
 
 To validate configuration syntax across environments:
 
@@ -152,5 +151,5 @@ make check-collector-config
 2. [Investigate application services in Grafana](grafana/dashboards/README.md)
    to diagnose slow requests, error spikes, and missing telemetry.
 
-For fleet Collector deployment, see the [Collector deployment guide](ansible/README.md).
+Fleet Collector deployment is managed in the `testpress` repository Ansible configuration.
 Central observability server infrastructure (Tempo, Prometheus, Loki, Grafana) is managed in `observability-infra`.

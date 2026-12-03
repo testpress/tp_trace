@@ -1,9 +1,0 @@
----
-# Variables specific to the `tpstreams` group.
-# Hosts under `tpstreams` (staging, apps, and celery workers) belong here.
-# Values here override or supplement `group_vars/app_servers.yml`.
-
-# Example: tpstreams-specific allowed hosts (replaces default empty list in app_servers.yml;
-# combined with otel_collector_allowed_hosts_common in firewall rules)
-# otel_collector_allowed_hosts_extra:
-#   - 10.0.0.0/24
