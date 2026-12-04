@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.2] - 2026-12-01
+
+### Added
+- Emit exact per-request time breakdown metrics (`apm_request_time_breakdown_milliseconds_total` and `apm_request_time_breakdown_dropped_total`) via `RequestBreakdownSpanProcessor` with bounded active-request tracking and cardinality-cap grouping.
+
 ## [0.4.1] - 2026-11-04
 
 ### Changed
