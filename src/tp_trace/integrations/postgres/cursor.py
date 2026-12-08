@@ -137,16 +137,12 @@ def _build_db_span_context(
 ) -> Tuple[str, Dict[str, Any]]:
     """Construct span name and attributes for a database query."""
     sanitized_sql = sanitize_sql(sql)
-    # Redact once, then derive the bounded fingerprint without rescanning raw SQL or
-    # interpreting the bounded display statement as a complete SQL statement.
+    # Redact once, then derive the 256-char spanmetrics fingerprint without rescanning raw SQL.
     metric_sql = _normalize_sanitized_sql(sanitized_sql)
     op = extract_operation(sanitized_sql)
     db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role, peer_service = _extract_django_db_meta(
         instance_or_conn
     )
-    # db.statement and db.statement.fingerprint on the span are bounded to 256 chars
-    # for OTel spanmetrics and label compatibility.
-    fingerprint_sql = metric_sql
     summary = extract_query_summary(sanitized_sql)
     is_pgbouncer = is_pgbouncer_connection(db_host, db_port)
 
@@ -166,7 +162,7 @@ def _build_db_span_context(
         "server.address": str(db_host),
         "server.port": resolved_port,
         "db.statement": metric_sql,
-        "db.statement.fingerprint": fingerprint_sql,
+        "db.statement.fingerprint": metric_sql,
         "db.statement.full": sanitized_sql,
         "db.query.text": sanitized_sql,
         "db.query.summary": summary,
