@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.3] - 2026-12-08
+
+### Changed
+- Move PostgreSQL SQL sanitization from the SDK request path to the OpenTelemetry Collector (`redaction/sql` with probe-based fail-closed checks and PostgreSQL error detail scrubbing). Deploy the Collector SQL sanitization pipeline before upgrading to `0.4.3`.
+- Emit bounded `db.query.text` (max 4,096 characters) with fixed `"db.query"` span name and `normalized.operation` from the SDK PostgreSQL integration, dropping duplicate `db.statement`, `db.statement.fingerprint`, `db.statement.full`, `db.query.summary`, and `resource.name` attributes.
+- Update `normalize.py` and the `operation_details` Grafana dashboard to avoid copying raw SQL into `normalized.operation` and to select `span.db.query.text`.
+
 ## [0.4.2] - 2026-12-01
 
 ### Added
