@@ -168,8 +168,20 @@ def test_collector_spanmetrics_pipeline_and_filters():
     assert metrics["exporters"] == ["spanmetrics"]
     assert metrics["processors"] == [
         "memory_limiter", "resource/drop_ephemeral", "resource/drop_metric_institute", "filter/spanmetrics_drop_internal",
+        "transform/sql_add_probe", "redaction/sql", "transform/sql_check_probe",
         "transform/spanmetrics_route", "transform/spanmetrics_sanitize", "batch",
     ]
+    assert pipelines["traces"]["processors"] == [
+        "memory_limiter", "resource/drop_ephemeral", "tail_sampling",
+        "transform/sql_add_probe", "redaction/sql", "transform/sql_check_probe", "batch",
+    ]
+    assert cfg["processors"]["transform/sql_add_probe"]["error_mode"] == "propagate"
+    assert cfg["processors"]["transform/sql_check_probe"]["error_mode"] == "propagate"
+    assert cfg["processors"]["redaction/sql"]["db_sanitizer"]["sql"]["enabled"] is True
+    assert "db.query.text" in cfg["processors"]["redaction/sql"]["db_sanitizer"]["sql"]["attributes"]
+    details = _load("Supporting Dashboards/operation_details.json")
+    panel_301 = next(p for p in details["panels"] if p["id"] == 301)
+    assert "select(span.http.status_code, span.url.full, span.url.query, span.db.query.text)" in panel_301["targets"][0]["query"]
     assert "tail_sampling" not in metrics["processors"]
     assert "tail_sampling" in pipelines["traces"]["processors"]
     policy_names = [p["name"] for p in cfg["processors"]["tail_sampling"]["policies"]]
