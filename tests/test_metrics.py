@@ -150,9 +150,9 @@ def test_worker_identity_contains_hostname_and_pid():
     )
     recorder = get_metrics_recorder()
     assert recorder is not None
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(metric_reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1
     attrs = pts[0].attributes
     worker_id = attrs["worker_id"]
@@ -169,12 +169,12 @@ def test_worker_identity_stable_inside_same_process():
     )
     recorder = get_metrics_recorder()
     assert recorder is not None
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(metric_reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1  # Same identity increments the same series
-    assert pts[0].value == 2
+    assert pts[0].value == 20.0
 
 
 def test_worker_identity_changes_after_fork(monkeypatch):
@@ -343,46 +343,18 @@ def test_worker_identity_unique_with_shared_env_instance_id(monkeypatch):
 
     # Simulate Worker 1 with shared env
     monkeypatch.setattr(os, "getpid", lambda: 20001)
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
     # Simulate Worker 2 with same shared env
     monkeypatch.setattr(os, "getpid", lambda: 20002)
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(metric_reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 2
     worker_ids = [pt.attributes.get("worker_id") for pt in pts]
     assert worker_ids[0] != worker_ids[1]
     assert worker_ids[0] == "shared-container-env:20001"
     assert worker_ids[1] == "shared-container-env:20002"
-
-
-def test_request_attributes_cannot_override_worker_identity():
-    """Verify request extra tags cannot override process worker_id."""
-    from tp_trace.metrics import get_metrics_recorder
-
-    metric_reader = InMemoryMetricReader()
-    tp_trace.init(
-        project_name="tamper-test",
-        metric_readers=[metric_reader],
-        export_batch=False,
-    )
-    recorder = get_metrics_recorder()
-    assert recorder is not None
-
-    recorder.record_repeated_query_affected_request(
-        method="GET",
-        route="/api/test/ok/",
-        extra_attributes={
-            "worker_id": "malicious-worker-override",
-        },
-    )
-
-    pts = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
-    assert len(pts) == 1
-    attrs = pts[0].attributes
-    assert attrs["worker_id"] != "malicious-worker-override"
-    assert attrs["worker_id"] == f"{socket.gethostname()}:{os.getpid()}"
 
 
 def test_multiworker_independent_streams(monkeypatch):
@@ -400,12 +372,12 @@ def test_multiworker_independent_streams(monkeypatch):
 
     # Simulate Worker 1 (pid 10001)
     monkeypatch.setattr(os, "getpid", lambda: 10001)
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
     # Simulate Worker 2 (pid 10002, e.g. forked child process)
     monkeypatch.setattr(os, "getpid", lambda: 10002)
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(metric_reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 2
     worker_ids = {pt.attributes.get("worker_id") for pt in pts}
     assert len(worker_ids) == 2
@@ -444,9 +416,9 @@ def test_worker_identity_with_config_service_instance_id(monkeypatch):
     recorder = get_metrics_recorder()
     assert recorder is not None
 
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(metric_reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1
     attrs = pts[0].attributes
     assert attrs["worker_id"] == f"my-custom-prefix:{os.getpid()}"
@@ -468,9 +440,9 @@ def test_worker_identity_with_tp_trace_service_instance_id_env(monkeypatch):
     recorder = get_metrics_recorder()
     assert recorder is not None
 
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(metric_reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1
     attrs = pts[0].attributes
     assert attrs["worker_id"] == f"tp-env-prefix:{os.getpid()}"
@@ -513,18 +485,18 @@ def test_two_recorders_with_different_prefixes_in_same_process():
 
     # Interleaved requests across both recorders
     for _ in range(3):
-        recorder_a.record_repeated_query_affected_request(method="GET", route="/api/a/")
-        recorder_b.record_repeated_query_affected_request(method="POST", route="/api/b/")
+        recorder_a.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
+        recorder_b.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts_a = _get_metric_data_points(reader_a, "apm_repeated_query_affected_requests_total")
+    pts_a = _get_metric_data_points(reader_a, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts_a) == 1
     assert pts_a[0].attributes["worker_id"] == f"prefix-alpha:{pid}"
-    assert pts_a[0].value == 3
+    assert pts_a[0].value == 30.0
 
-    pts_b = _get_metric_data_points(reader_b, "apm_repeated_query_affected_requests_total")
+    pts_b = _get_metric_data_points(reader_b, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts_b) == 1
     assert pts_b[0].attributes["worker_id"] == f"prefix-beta:{pid}"
-    assert pts_b[0].value == 3
+    assert pts_b[0].value == 30.0
 
 
 def test_service_instance_id_configuration_precedence(monkeypatch):
@@ -566,10 +538,10 @@ def test_service_instance_id_sets_worker_id_not_resource_instance_id():
     recorder = get_metrics_recorder()
     assert recorder is not None
 
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
     # 1. Datapoint worker_id uses the configured prefix
-    calls_points = _get_metric_data_points(metric_reader, "apm_repeated_query_affected_requests_total")
+    calls_points = _get_metric_data_points(metric_reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(calls_points) == 1
     attrs = calls_points[0].attributes
     assert attrs["worker_id"] == f"worker-prefix-only:{os.getpid()}"
@@ -589,9 +561,9 @@ def test_no_config_recorder_tp_trace_service_instance_id_env(monkeypatch):
     reader = InMemoryMetricReader()
     recorder = create_red_metrics_recorder(config=None, metric_readers=[reader])
 
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1
     assert pts[0].attributes["worker_id"] == f"tp-noconf:{os.getpid()}"
 
@@ -604,9 +576,9 @@ def test_no_config_recorder_otel_service_instance_id_env(monkeypatch):
     reader = InMemoryMetricReader()
     recorder = create_red_metrics_recorder(config=None, metric_readers=[reader])
 
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1
     assert pts[0].attributes["worker_id"] == f"otel-noconf:{os.getpid()}"
 
@@ -620,9 +592,9 @@ def test_no_config_recorder_env_precedence(monkeypatch):
     reader = InMemoryMetricReader()
     recorder = create_red_metrics_recorder(config=None, metric_readers=[reader])
 
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1
     assert pts[0].attributes["worker_id"] == f"tp-wins:{os.getpid()}"
 
@@ -639,9 +611,9 @@ def test_no_config_recorder_identity_unchanged_after_later_env_mutation(monkeypa
     monkeypatch.setenv("TP_TRACE_SERVICE_INSTANCE_ID", "mutated-tp")
     monkeypatch.setenv("OTEL_SERVICE_INSTANCE_ID", "mutated-otel")
 
-    recorder.record_repeated_query_affected_request(method="GET", route="/api/test/ok/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
 
-    pts = _get_metric_data_points(reader, "apm_repeated_query_affected_requests_total")
+    pts = _get_metric_data_points(reader, "apm_request_time_breakdown_milliseconds_total")
     assert len(pts) == 1
     assert pts[0].attributes["worker_id"] == f"frozen-prefix:{os.getpid()}"
 
@@ -865,7 +837,7 @@ def test_metric_resources_exclude_only_institute_without_changing_trace_resource
         resource_attributes={"request_id": "request-a", "host.name": "app-host"},
     )
     recorder = get_metrics_recorder()
-    recorder.record_repeated_query_affected_request(method="GET", route="/items/")
+    recorder.record_request_time_breakdown(breakdown={("django", "", ""): 10.0})
     data = reader.get_metrics_data()
     for rm in data.resource_metrics:
         assert "institute" not in rm.resource.attributes

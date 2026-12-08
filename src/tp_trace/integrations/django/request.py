@@ -15,9 +15,6 @@ from tp_trace.safety import attempt, safe_enrich, safe_set_attribute, safe_set_s
 from tp_trace.route_context import (
     get_current_route,
     get_current_tags,
-    get_request_db_query_stats,
-    init_request_db_tracker,
-    reset_request_db_tracker,
     reset_request_route,
     reset_request_tags,
     reset_request_view,
@@ -28,33 +25,8 @@ from tp_trace.route_context import (
 from tp_trace.sanitize import sanitize_url
 
 logger = logging.getLogger("tp_trace.integrations.django")
-_MAX_REPEATED_QUERY_TRACE_CANDIDATES = 5
 
 _CALLBACK_ARITY_CACHE: Dict[int, bool] = {}
-
-
-def _repeated_query_severity(count: int, request_impact_pct: float) -> Tuple[str, str]:
-    """Classify a detected pattern without changing its count-based detection."""
-    high_impact = request_impact_pct >= 50.0
-    medium_impact = request_impact_pct >= 20.0
-    low_impact = request_impact_pct >= 5.0
-    high_volume = count >= 100
-    medium_volume = count >= 50
-    low_volume = count >= 30
-
-    if high_impact or high_volume:
-        return "high", "request_impact_and_repetition" if high_impact and high_volume else (
-            "request_impact" if high_impact else "repetition_volume"
-        )
-    if medium_impact or medium_volume:
-        return "medium", "request_impact_and_repetition" if medium_impact and medium_volume else (
-            "request_impact" if medium_impact else "repetition_volume"
-        )
-    if low_impact or low_volume:
-        return "low", "request_impact_and_repetition" if low_impact and low_volume else (
-            "request_impact" if low_impact else "repetition_volume"
-        )
-    return "info", "structural_repetition"
 
 
 @functools.lru_cache(maxsize=256)
@@ -413,88 +385,6 @@ def _resolve_view_name(request, method: str) -> str:
     return "view"
 
 
-def _evaluate_repeated_queries(span, cfg, final_route, method, duration_ms):
-    """Attach repeated-query evidence and emit its low-cardinality metric."""
-    # This runs from the server span's own finally, including handler errors.
-    try:
-        duplicate_threshold = getattr(cfg, "n_plus_one_duplicate_threshold", 15) if cfg else 15
-        stats = get_request_db_query_stats(threshold=duplicate_threshold)
-        is_repeated_query = stats.candidate_count > 0 or stats.dominant_count >= duplicate_threshold
-        if is_repeated_query:
-            safe_set_attribute(span, "n_plus_one.detected", True)
-            safe_set_attribute(span, "repeated_query.detected", True)
-            safe_set_attribute(span, "db.query_count", stats.total_queries)
-            safe_set_attribute(span, "n_plus_one.candidate_count", stats.candidate_count)
-            # Parallel, bounded arrays retain evidence for multiple patterns
-            # without putting query text into a metric label. Index i refers
-            # to the same candidate in each array.
-            candidates = sorted(
-                stats.candidates,
-                key=lambda pattern: (pattern.count, pattern.total_duration_ms),
-                reverse=True,
-            )[:_MAX_REPEATED_QUERY_TRACE_CANDIDATES]
-            safe_set_attribute(span, "repeated_query.candidate_queries", [p.fingerprint for p in candidates])
-            safe_set_attribute(span, "repeated_query.candidate_counts", [p.count for p in candidates])
-            safe_set_attribute(
-                span,
-                "repeated_query.candidate_duration_ms",
-                [p.total_duration_ms for p in candidates],
-            )
-            safe_set_attribute(
-                span,
-                "repeated_query.candidate_avg_duration_ms",
-                [p.total_duration_ms / p.count for p in candidates],
-            )
-            safe_set_attribute(
-                span,
-                "repeated_query.omitted_candidate_count",
-                max(0, stats.candidate_count - len(candidates)),
-            )
-            if len(candidates) > 1:
-                parts = [
-                    f"-- [Pattern #{idx} ({c.count}x, {c.total_duration_ms:.1f}ms)]\n{c.fingerprint}"
-                    for idx, c in enumerate(candidates, 1)
-                ]
-                safe_set_attribute(span, "n_plus_one.dominant_query", "\n\n".join(parts))
-            elif stats.dominant_query:
-                safe_set_attribute(span, "n_plus_one.dominant_query", stats.dominant_query)
-            safe_set_attribute(span, "n_plus_one.dominant_count", stats.dominant_count)
-            safe_set_attribute(span, "n_plus_one.dominant_duration_ms", stats.dominant_duration_ms)
-            if stats.dominant_count > 0:
-                safe_set_attribute(
-                    span,
-                    "n_plus_one.dominant_avg_duration_ms",
-                    stats.dominant_duration_ms / stats.dominant_count,
-                )
-            request_impact_pct = (
-                min(100.0, (stats.dominant_duration_ms / duration_ms) * 100.0) if duration_ms > 0 else 0.0
-            )
-            safe_set_attribute(span, "n_plus_one.request_impact_pct", request_impact_pct)
-            severity, severity_reason = _repeated_query_severity(stats.dominant_count, request_impact_pct)
-            safe_set_attribute(span, "n_plus_one.severity", severity)
-            safe_set_attribute(span, "n_plus_one.severity_reason", severity_reason)
-            safe_set_attribute(span, "n_plus_one.tracker_overflowed", stats.tracker_overflowed)
-            # The request-finalization hook can run more than once for a span when
-            # Django and the OTel middleware both finalize it. Keep the anomaly
-            # metric request-scoped even if evaluation is repeated.
-            already_recorded = bool(getattr(span, "_tp_trace_affected_metric_recorded", False))
-            if final_route and final_route != "__unmatched__" and not str(final_route).isdigit() and not already_recorded:
-                from tp_trace.metrics import record_repeated_query_affected_request
-
-                record_repeated_query_affected_request(
-                    method=method,
-                    route=final_route,
-                    service="django",
-                    extra_attributes=get_current_tags(),
-                )
-                try:
-                    setattr(span, "_tp_trace_affected_metric_recorded", True)
-                except Exception:
-                    pass
-    except Exception as n_plus_one_exc:
-        logger.debug("Failed to evaluate/record repeated query anomaly: %s", n_plus_one_exc)
-
-
 # -----------------------------------------------------------------------------
 # Official OpenTelemetry DjangoInstrumentor Hooks & Middleware Extensions
 # -----------------------------------------------------------------------------
@@ -563,8 +453,7 @@ def _tp_trace_django_request_hook(span: Any, request: Any) -> None:
     """Official OTel DjangoInstrumentor request hook.
 
     Initializes route pre-resolution, sets route contextvars for child spans,
-    primes request trace identifiers, enables N+1 DB query tracking, and applies
-    tags and client/server attributes.
+    primes request trace identifiers, and applies tags and client/server attributes.
     """
     try:
         if span is None:
@@ -598,11 +487,8 @@ def _tp_trace_django_request_hook(span: Any, request: Any) -> None:
         )
         view_token = set_request_view(preresolved_view)
 
-        max_fp = getattr(cfg, "n_plus_one_max_fingerprints", 256) if cfg else 256
-        tracker_token = init_request_db_tracker(max_fingerprints=max_fp)
-
         start_time = time.monotonic()
-        request._tp_request_context = (tracker_token, route_token, view_token, start_time, preresolved_route)
+        request._tp_request_context = (route_token, view_token, start_time, preresolved_route)
 
         # 3. Prime request (request.trace_id, request.span_id, static tags)
         _prime_request(span, request)
@@ -681,17 +567,16 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
     """Official OTel DjangoInstrumentor response hook.
 
     Finalizes normalized route, view name, status code, response headers
-    (X-Trace-ID, X-Span-ID, traceparent), user attribution, repeated query
-    anomaly detection, request metrics, and resets context tokens.
+    (X-Trace-ID, X-Span-ID, traceparent), user attribution, request callback,
+    and resets context tokens.
     """
-    tracker_token = route_token = view_token = None
+    route_token = view_token = None
     try:
         ctx = getattr(request, "_tp_request_context", None)
-        tracker_token = ctx[0] if ctx else None
-        route_token = ctx[1] if ctx else None
-        view_token = ctx[2] if ctx else None
-        start_time = ctx[3] if ctx else None
-        preresolved_route = ctx[4] if ctx else None
+        route_token = ctx[0] if ctx and len(ctx) > 0 else None
+        view_token = ctx[1] if ctx and len(ctx) > 1 else None
+        start_time = ctx[2] if ctx and len(ctx) > 2 else None
+        preresolved_route = ctx[3] if ctx and len(ctx) > 3 else None
 
         if span is None:
             return
@@ -800,15 +685,6 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
                 response["traceparent"] = f"00-{trace_id_hex}-{span_id_hex}-{trace_flags}"
 
             attempt(_set_headers, _label="trace_headers")
-
-        # OTel/Django integrations may invoke the response hook twice for one
-        # request. Evaluate and emit request-scoped anomaly metrics once.
-        if not getattr(request, "_tp_trace_n_plus_one_evaluated", False):
-            try:
-                setattr(request, "_tp_trace_n_plus_one_evaluated", True)
-            except Exception:
-                pass
-            _evaluate_repeated_queries(span, cfg, final_route, method, duration_ms)
     except Exception:
         logger.debug("Error in django response hook", exc_info=True)
     finally:
@@ -819,8 +695,6 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
                         safe_set_attribute(span, "tp_trace.metric." + str(key), str(value))
             except Exception:
                 pass
-        if tracker_token is not None:
-            attempt(reset_request_db_tracker, tracker_token, _label="reset_db_tracker")
         if view_token is not None:
             attempt(reset_request_view, view_token, _label="reset_view")
         if route_token is not None:

@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 import pytest
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, StatusCode
 
@@ -363,8 +364,19 @@ def db_test_view(request):
     return HttpResponse("OK")
 
 
+def repeated_db_test_view(request):
+    raw_cursor = MockRawCursor(rowcount=1)
+    mock_db = MockDatabaseConnection(alias="default", host="pg.internal", db_name="shop_db")
+    wrapper = CursorWrapper(raw_cursor, mock_db)
+    for item_id in range(20):
+        res = wrapper.execute(f"SELECT id, name FROM products WHERE id = {item_id} AND secret = 'secret-{item_id}'")
+        assert res is raw_cursor
+    return HttpResponse(f"OK:{len(raw_cursor.executed)}")
+
+
 urlpatterns = [
     path("api/db-test/", db_test_view, name="db-test"),
+    path("api/db-repeated/", repeated_db_test_view, name="db-repeated"),
 ]
 
 
@@ -449,6 +461,88 @@ def test_django_request_waterfall_with_db():
         assert "peer.service" not in db_span.attributes
         assert db_span.attributes["db.name"] == "shop_db"
         assert db_span.kind == SpanKind.CLIENT
+    finally:
+        settings.ROOT_URLCONF = original_urlconf
+        clear_url_caches()
+
+
+def test_repeated_queries_emit_sanitized_spans_without_n_plus_one_tracking():
+    """Repeated SQL executes normally with sanitized spans and no request-local N+1 tracking or metric."""
+    tp_trace._reset_for_testing()
+    exporter = InMemorySpanExporter()
+    metric_reader = InMemoryMetricReader()
+    tp_trace.init(
+        project_name="repeated-query-no-tracker",
+        exporter=exporter,
+        metric_readers=[metric_reader],
+        export_batch=False,
+    )
+    tp_trace.patch_all()
+
+    from django.urls import clear_url_caches
+    from django.core.handlers.wsgi import WSGIHandler
+    from tp_trace import metrics as metrics_mod, route_context
+
+    for removed_attr in (
+        "current_db_tracker",
+        "init_request_db_tracker",
+        "record_request_db_query",
+        "get_request_db_query_stats",
+        "reset_request_db_tracker",
+    ):
+        assert not hasattr(route_context, removed_attr)
+    assert not hasattr(metrics_mod, "record_repeated_query_affected_request")
+    recorder = metrics_mod.get_metrics_recorder()
+    assert recorder is not None
+    assert not hasattr(recorder, "repeated_query_affected_requests_total")
+
+    original_urlconf = settings.ROOT_URLCONF
+    settings.ROOT_URLCONF = __name__
+    clear_url_caches()
+
+    try:
+        handler = WSGIHandler()
+        handler.load_middleware()
+
+        req = RequestFactory().get("/api/db-repeated/")
+        resp = handler.get_response(req)
+        assert resp.status_code == 200
+        assert resp.content == b"OK:20"
+
+        spans = exporter.get_finished_spans()
+        req_span = next(s for s in spans if s.kind == SpanKind.SERVER)
+        db_spans = [s for s in spans if s.attributes.get("db.system") == "postgresql"]
+        assert len(db_spans) == 20
+
+        expected_stmt = "SELECT id, name FROM products WHERE id = ? AND secret = ?"
+        for db_span in db_spans:
+            assert db_span.name == f"🟢 {expected_stmt}"
+            assert db_span.attributes["db.statement"] == expected_stmt
+            assert db_span.attributes["db.statement.fingerprint"] == expected_stmt
+            assert db_span.attributes["db.statement.full"] == expected_stmt
+            assert db_span.attributes["db.query.text"] == expected_stmt
+            assert db_span.attributes["db.query.summary"] == "SELECT products"
+            assert db_span.attributes["db.operation"] == "SELECT"
+            assert db_span.attributes["normalized.service"] == "postgres"
+            assert db_span.attributes["normalized.operation"] == expected_stmt
+            assert db_span.attributes["django.route"] == "/api/db-repeated/"
+            assert "secret-" not in str(dict(db_span.attributes))
+
+        assert req_span.attributes["http.route_template"] == "/api/db-repeated/"
+        assert req_span.attributes["django.route"] == "/api/db-repeated/"
+        for key in req_span.attributes:
+            assert not key.startswith("n_plus_one.")
+            assert not key.startswith("repeated_query.")
+        assert "db.query_count" not in req_span.attributes
+
+        metrics_data = metric_reader.get_metrics_data()
+        metric_names = {
+            metric.name
+            for rm in (metrics_data.resource_metrics if metrics_data else [])
+            for sm in rm.scope_metrics
+            for metric in sm.metrics
+        }
+        assert "apm_repeated_query_affected_requests_total" not in metric_names
     finally:
         settings.ROOT_URLCONF = original_urlconf
         clear_url_caches()
@@ -773,11 +867,6 @@ def test_no_duplicate_spans_when_cursorwrapper_and_execute_wrappers_coexist():
         traced_django_cursor_exec,
         tp_trace_django_db_execute_wrapper,
     )
-    from tp_trace.route_context import (
-        get_request_db_query_stats,
-        init_request_db_tracker,
-        reset_request_db_tracker,
-    )
 
     mock_db = MockDatabaseConnection(
         alias="default",
@@ -808,21 +897,13 @@ def test_no_duplicate_spans_when_cursorwrapper_and_execute_wrappers_coexist():
     def wrapped_execute(sql, params=None):
         return wrapper_instance.execute(sql, params)
 
-    tracker_token = init_request_db_tracker()
-    try:
-        traced_django_cursor_exec(
-            wrapped_execute,
-            wrapper_instance,
-            ("SELECT * FROM users WHERE active = 1", None),
-            {},
-            "execute",
-        )
-        stats = get_request_db_query_stats()
-        assert stats.total_queries == 1
-        assert stats.dominant_count == 1
-        assert stats.dominant_duration_ms >= 0
-    finally:
-        reset_request_db_tracker(tracker_token)
+    traced_django_cursor_exec(
+        wrapped_execute,
+        wrapper_instance,
+        ("SELECT * FROM users WHERE active = 1", None),
+        {},
+        "execute",
+    )
 
     spans = exporter.get_finished_spans()
     # There MUST be exactly 1 span, not 2 nested duplicate spans
@@ -914,11 +995,6 @@ def test_single_exception_recorded_on_sql_error():
 def test_failing_cursor_exec_runs_statement_exactly_once():
     """A failing query must be sent to the server once, never retried."""
     from tp_trace.integrations.postgres.cursor import traced_django_cursor_exec
-    from tp_trace.route_context import (
-        get_request_db_query_stats,
-        init_request_db_tracker,
-        reset_request_db_tracker,
-    )
 
     tp_trace.init(project_name="pg-no-retry", export_batch=False)
     calls: list = []
@@ -928,13 +1004,8 @@ def test_failing_cursor_exec_runs_statement_exactly_once():
         raise RuntimeError("duplicate key value violates unique constraint")
 
     cursor = MockRawCursor()
-    tracker_token = init_request_db_tracker()
-    try:
-        with pytest.raises(RuntimeError, match="duplicate key"):
-            traced_django_cursor_exec(execute, cursor, ("INSERT INTO orders (id) VALUES (1)",), {})
-        assert get_request_db_query_stats().total_queries == 0
-    finally:
-        reset_request_db_tracker(tracker_token)
+    with pytest.raises(RuntimeError, match="duplicate key"):
+        traced_django_cursor_exec(execute, cursor, ("INSERT INTO orders (id) VALUES (1)",), {})
 
     assert len(calls) == 1, f"statement executed {len(calls)} times; application code must run once"
 
@@ -986,7 +1057,7 @@ def test_db_statement_and_full_statement_separation():
 
     # 1. Normal query with dynamic IN list and comment
     sql1 = "SELECT /* comment */ id, name FROM large_table WHERE id IN (%s, %s, %s)"
-    _, attrs1, _ = _build_db_span_context(sql1, conn)
+    _, attrs1 = _build_db_span_context(sql1, conn)
     assert attrs1["db.statement"] == "SELECT id, name FROM large_table WHERE id IN (?)"
     assert attrs1["db.statement.fingerprint"] == attrs1["db.statement"]
     assert attrs1["resource.name"] == attrs1["db.statement"]
@@ -995,7 +1066,7 @@ def test_db_statement_and_full_statement_separation():
     # 2. Long query exceeding 256 chars gets bounded
     long_cols = ", ".join([f'"col_{i}"' for i in range(80)])
     sql2 = f"SELECT {long_cols} FROM large_table WHERE id = %s"
-    _, attrs2, _ = _build_db_span_context(sql2, conn)
+    _, attrs2 = _build_db_span_context(sql2, conn)
 
     assert len(attrs2["db.statement"]) <= 256
     assert attrs2["db.statement"].endswith("...")

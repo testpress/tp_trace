@@ -2,7 +2,6 @@
 
 import logging
 import re
-import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from opentelemetry.trace import SpanKind
@@ -12,9 +11,8 @@ from opentelemetry.context import (
 )
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
-from tp_trace.route_context import record_request_db_query
 from tp_trace.safety import UNTRACED, attempt, safe_set_attribute
-from tp_trace.sanitize import _MAX_STATEMENT_LENGTH, _normalize_sanitized_sql, sanitize_sql
+from tp_trace.sanitize import _normalize_sanitized_sql, sanitize_sql
 from tp_trace.tracing import reentrant_guard, suppress_instrumentation, traced_span
 
 logger = logging.getLogger("tp_trace.integrations.postgres")
@@ -136,10 +134,10 @@ suppress_db_instrumentation = suppress_instrumentation
 def _build_db_span_context(
     sql: Optional[str],
     instance_or_conn: Any,
-) -> Tuple[str, Dict[str, Any], str]:
+) -> Tuple[str, Dict[str, Any]]:
     """Construct span name and attributes for a database query."""
     sanitized_sql = sanitize_sql(sql)
-    # Redact once, then derive both fingerprints without rescanning raw SQL or
+    # Redact once, then derive the bounded fingerprint without rescanning raw SQL or
     # interpreting the bounded display statement as a complete SQL statement.
     metric_sql = _normalize_sanitized_sql(sanitized_sql)
     op = extract_operation(sanitized_sql)
@@ -149,10 +147,6 @@ def _build_db_span_context(
     # db.statement and db.statement.fingerprint on the span are bounded to 256 chars
     # for OTel spanmetrics and label compatibility.
     fingerprint_sql = metric_sql
-    # For the request-local repeated query tracker, generate an untruncated
-    # structural fingerprint up to _MAX_STATEMENT_LENGTH so wide Django models
-    # do not truncate before WHERE and merge distinct queries into false-positive N+1 loops.
-    tracker_fingerprint = _normalize_sanitized_sql(sanitized_sql, max_length=_MAX_STATEMENT_LENGTH)
     summary = extract_query_summary(sanitized_sql)
     is_pgbouncer = is_pgbouncer_connection(db_host, db_port)
 
@@ -189,25 +183,23 @@ def _build_db_span_context(
         span_attrs["db.user"] = str(db_user)
     span_name = f"🟢 {metric_sql}" if metric_sql else "🟢 postgres.query"
 
-    return span_name, span_attrs, tracker_fingerprint
+    return span_name, span_attrs
 
 
-def _emit_db_span(span_name: str, span_attrs: dict, execute_fn: Callable, cursor_obj: Any) -> Tuple[Any, float]:
+def _emit_db_span(span_name: str, span_attrs: dict, execute_fn: Callable, cursor_obj: Any) -> Any:
     with traced_span(
         span_name,
         kind=SpanKind.CLIENT,
         attributes=span_attrs,
         tracer_name="tp_trace.postgres",
     ) as span:
-        execution_started = time.monotonic()
         with suppress_db_instrumentation():
             result = execute_fn()
-        execution_duration_ms = (time.monotonic() - execution_started) * 1000.0
         rowcount = attempt(getattr, cursor_obj, "rowcount", default=None, _label="db.rowcount")
         if isinstance(rowcount, int) and rowcount >= 0:
             safe_set_attribute(span, "db.row_count", rowcount)
             safe_set_attribute(span, "db.response.returned_rows", rowcount)
-        return result, execution_duration_ms
+        return result
 
 
 def tp_trace_django_db_execute_wrapper(
@@ -234,13 +226,11 @@ def tp_trace_django_db_execute_wrapper(
             if db_ctx is UNTRACED:
                 # Telemetry could not be built. The statement must still run.
                 return execute(sql, params, many, context)
-            span_name, span_attrs, tracker_fingerprint = db_ctx
+            span_name, span_attrs = db_ctx
 
-            result, duration_ms = _emit_db_span(
+            return _emit_db_span(
                 span_name, span_attrs, lambda: execute(sql, params, many, context), cursor
             )
-            attempt(record_request_db_query, tracker_fingerprint, duration_ms, _label="n_plus_one_record")
-            return result
     except Exception as exc:
         # Never retry: a failing statement has already been sent to the server and
         # re-sending it would double side effects. Propagate instead.
@@ -272,12 +262,10 @@ def traced_django_cursor_exec(
             if db_ctx is UNTRACED:
                 # Telemetry could not be built. The statement must still run.
                 return wrapped(*args, **kwargs)
-            span_name, span_attrs, tracker_fingerprint = db_ctx
+            span_name, span_attrs = db_ctx
 
             cursor = attempt(getattr, instance, "cursor", default=instance, _label="db.cursor")
-            result, duration_ms = _emit_db_span(span_name, span_attrs, lambda: wrapped(*args, **kwargs), cursor)
-            attempt(record_request_db_query, tracker_fingerprint, duration_ms, _label="n_plus_one_record")
-            return result
+            return _emit_db_span(span_name, span_attrs, lambda: wrapped(*args, **kwargs), cursor)
     except Exception as exc:
         # Never retry: the statement has already been executed, and re-running it
         # would double side effects. Propagate instead.

@@ -98,13 +98,11 @@ def test_wide_django_select_keeps_bounded_redacted_fingerprint(columns):
     fingerprint = normalize_sql_for_metric(query)
     assert fingerprint.startswith('SELECT "users_user".')
     assert len(fingerprint) <= 256
-    _, attrs, tracker = _build_db_span_context(query, None)
+    _, attrs = _build_db_span_context(query, None)
     assert attrs["db.statement"] == fingerprint
     assert attrs["normalized.operation"] == fingerprint
     assert attrs["db.query.summary"] != "<unparseable-sql>"
-    assert tracker.startswith('SELECT "users_user".')
-    assert len(tracker) <= 4096
-    for value in [fingerprint, tracker, attrs["db.statement.full"]]:
+    for value in [fingerprint, attrs["db.statement.full"]]:
         assert "private@example.test" not in value
         assert "= 42" not in value
 
@@ -154,11 +152,9 @@ def test_db_context_redacts_raw_sql_once_with_bounded_scan(monkeypatch):
     monkeypatch.setattr(sanitization, "_redact_sql_literals", track_scan)
     query = "SELECT " + ", ".join('"users_user"."field_%d"' % i for i in range(1500))
     query += " FROM users WHERE email = 'private@example.test'"
-    _, attrs, tracker = _build_db_span_context(query, None)
+    _, attrs = _build_db_span_context(query, None)
     assert len(scans) == 1
     assert scans[0] <= 16384
     assert attrs["db.statement"].startswith("SELECT ")
-    assert tracker.startswith("SELECT ")
     assert "private@example.test" not in str(attrs)
     assert len(attrs["db.statement"]) <= 256
-    assert len(tracker) <= 4096

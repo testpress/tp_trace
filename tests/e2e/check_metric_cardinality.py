@@ -47,10 +47,8 @@ def main():
     tp_trace.init(project_name=project, endpoint=collector, export_batch=False,
                   tags={"institute": "sdk-tenant", "customer_id": "sdk-customer"})
     recorder = get_metrics_recorder()
-    for i in range(1200):
-        recorder.record_repeated_query_affected_request(
-            method="GET", route="/probe/", extra_attributes={"institute": str(i), "request_id": str(i)},
-        )
+    for _ in range(1200):
+        recorder.record_request_time_breakdown(breakdown={("django", "", ""): 1.0})
     assert recorder.meter_provider.force_flush()
 
     def metric(metric_name, expected):
@@ -61,12 +59,15 @@ def main():
         assert not {"institute", "institute_subdomain"}.intersection(rows[0]["metric"])
         if metric_name == "apm_calls_total":
             assert rows[0]["metric"]["request_id"] == "preserved-resource-tag"
-        if "repeated_query" in metric_name:
+        if "request_time_breakdown" in metric_name:
             assert rows[0]["metric"].get("worker_id")
         return True
 
     eventually("300 tenant resources share one RED counter totaling 300", lambda: metric("apm_calls_total", 300))
-    eventually("1200 tenant observations share one N+1 counter with worker identity", lambda: metric("apm_repeated_query_affected_requests_total", 1200))
+    eventually(
+        "1200 tenant observations share one breakdown counter with worker identity",
+        lambda: metric("apm_request_time_breakdown_milliseconds_total", 1200),
+    )
 
     def trace_attributes_preserved():
         data = request(tempo + "/api/traces/" + first_trace)

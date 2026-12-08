@@ -10,7 +10,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import tp_trace
 from tp_trace.integrations.django import request as req_mod
 from tp_trace.integrations.django.view import traced_get_response
-from tp_trace.route_context import get_current_route, get_current_view, get_current_tags, current_db_tracker
+from tp_trace.route_context import get_current_route, get_current_view, get_current_tags
 
 
 @pytest.fixture
@@ -62,7 +62,6 @@ def test_response_hook_normalizes_metadata_and_resets_context(exporter, method, 
     assert exporter.get_finished_spans()[-1].attributes["http.response.status_code"] == (int(status) if status else 200)
     assert get_current_route() is None
     assert get_current_view() is None
-    assert current_db_tracker.get() is None
     assert get_current_tags() == {}
     assert not hasattr(request, "_tp_request_context")
 
@@ -78,7 +77,6 @@ def test_response_hook_enrichment_failure_still_cleans_up(exporter, monkeypatch)
         monkeypatch.setattr(req_mod, "sanitize_url", Mock(side_effect=RuntimeError("telemetry failed")))
         req_mod._tp_trace_django_response_hook(span, request, response)
     assert response.content == b"ok"
-    assert current_db_tracker.get() is None
     assert get_current_route() is None
     assert get_current_view() is None
     assert get_current_tags() == {}
@@ -86,9 +84,9 @@ def test_response_hook_enrichment_failure_still_cleans_up(exporter, monkeypatch)
 
 
 def test_response_hook_cleanup_failure_does_not_skip_other_cleanup(exporter, monkeypatch):
-    request = SimpleNamespace(_tp_request_context=(object(), object(), object(), None, None))
+    request = SimpleNamespace(_tp_request_context=(object(), object(), None, None))
     cleanups = {}
-    for name in ("reset_request_db_tracker", "reset_request_view", "reset_request_route", "reset_request_tags"):
+    for name in ("reset_request_view", "reset_request_route", "reset_request_tags"):
         cleanups[name] = Mock(side_effect=RuntimeError("cleanup failed"))
         monkeypatch.setattr(req_mod, name, cleanups[name])
     req_mod._tp_trace_django_response_hook(None, request, None)

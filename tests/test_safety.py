@@ -530,8 +530,8 @@ def test_django_response_hook_fault_preserves_response():
     handler = WSGIHandler()
     handler.load_middleware()
 
-    orig_eval = req_mod._evaluate_repeated_queries
-    req_mod._evaluate_repeated_queries = _boom
+    orig_callback = req_mod._apply_request_callback
+    req_mod._apply_request_callback = _boom
     try:
         factory = RequestFactory()
         req = factory.get("/test/sample/")
@@ -539,7 +539,7 @@ def test_django_response_hook_fault_preserves_response():
         assert response.status_code == 200
         assert response.content == b"Hello from Django View"
     finally:
-        req_mod._evaluate_repeated_queries = orig_eval
+        req_mod._apply_request_callback = orig_callback
         settings.ROOT_URLCONF = orig_urlconf
         clear_url_caches()
 
@@ -1214,4 +1214,3 @@ def test_preserve_sampled_attribute_safeguard_against_span_context_exceptions():
     flaky_span = FlakySpan()
     # Must not raise despite get_span_context failing
     preserve_sampled_attribute(flaky_span)
-
