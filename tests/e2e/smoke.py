@@ -2,9 +2,9 @@
 
 SMOKE_HOST defaults to localhost. SMOKE_APP_HOST, SMOKE_GRAFANA_HOST,
 SMOKE_COLLECTOR_HOST, SMOKE_PROMETHEUS_HOST, SMOKE_TEMPO_HOST,
-SMOKE_REDIS_HOST, and SMOKE_MINIO_HOST override it for individual services.
+SMOKE_REDIS_HOST, and SMOKE_SEAWEEDFS_HOST override it for individual services.
 When targeting containers directly, set APP_PORT=8000, GRAFANA_PORT=3000,
-and MINIO_PORT=9000 instead of their default published host ports.
+and SEAWEEDFS_PORT=9000 instead of their default published host ports.
 """
 
 import json
@@ -56,7 +56,7 @@ def main():
     # service to be addressed directly without changing the shared host default.
     collector_host = os.getenv("SMOKE_COLLECTOR_HOST", host)
     redis_host = os.getenv("SMOKE_REDIS_HOST", host)
-    minio_host = os.getenv("SMOKE_MINIO_HOST", host)
+    seaweedfs_host = os.getenv("SMOKE_SEAWEEDFS_HOST", host)
     app = "http://{}:{}".format(os.getenv("SMOKE_APP_HOST", host), os.getenv("APP_PORT", "8002"))
     grafana = "http://{}:{}".format(os.getenv("SMOKE_GRAFANA_HOST", host), os.getenv("GRAFANA_PORT", "3001"))
     collector = "http://{}:{}".format(collector_host, os.getenv("OTLP_HTTP_PORT", "4318"))
@@ -75,9 +75,9 @@ def main():
         conn.sendall(b"*1\r\n$4\r\nPING\r\n")
         assert conn.recv(128).startswith(b"+PONG"), "Redis PING failed"
     print("PASS host Redis PING", flush=True)
-    minio_port = int(os.getenv("MINIO_PORT", "9002"))
-    with socket.create_connection((minio_host, minio_port), timeout=5):
-        print("PASS host MinIO port reachable", flush=True)
+    seaweedfs_port = int(os.getenv("SEAWEEDFS_PORT", "9002"))
+    with socket.create_connection((seaweedfs_host, seaweedfs_port), timeout=5):
+        print("PASS host SeaweedFS S3 port reachable", flush=True)
 
     def get_app_calls() -> float:
         # Scoped to the probe's own route so concurrent traffic from the

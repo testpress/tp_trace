@@ -1625,7 +1625,7 @@ class DashboardView(TemplateView):
             {"name": "Checkout Order (Full Workflow)", "url": "/api/orders/checkout/", "method": "POST", "description": "Multi-tier transaction: stock lock, payment call, audit replica write, Redis cache, Celery async task", "params": [], "body": '{"customer_id": 1, "items": [{"product_id": 1, "quantity": 1}], "shipping_address": "789 Observability Way"}', "category": "E-Commerce: Orders & Checkout"},
             {"name": "List Orders", "url": "/api/orders/", "method": "GET", "description": "List all orders with prefetch_related items and customer info", "params": [{"name": "status", "default": "", "desc": "Filter by status: pending, processing, completed, cancelled"}], "category": "E-Commerce: Orders & Checkout"},
             {"name": "Order Detail", "url": "/api/orders/1/", "method": "GET", "description": "Get single order detail with customer tier and item subtotals", "params": [], "category": "E-Commerce: Orders & Checkout"},
-            {"name": "Order Invoice (S3 & Redis)", "url": "/api/orders/1/invoice/", "method": "GET", "description": "Generate invoice and upload/check S3 MinIO storage, cache in Redis", "params": [], "category": "E-Commerce: Orders & Checkout"},
+            {"name": "Order Invoice (S3 & Redis)", "url": "/api/orders/1/invoice/", "method": "GET", "description": "Generate invoice and upload/check SeaweedFS S3 storage, cache in Redis", "params": [], "category": "E-Commerce: Orders & Checkout"},
             {"name": "Cancel Order", "url": "/api/orders/1/cancel/", "method": "POST", "description": "Atomic order cancellation: restocks inventory, writes audit log to slave3", "params": [], "category": "E-Commerce: Orders & Checkout"},
 
             # E-Commerce: Customers & Categories
@@ -1651,7 +1651,7 @@ class DashboardView(TemplateView):
 
             # Celery Background Tasks
             {"name": "Async Order Fulfillment Task", "url": "/api/celery/order-fulfillment/", "method": "POST", "description": "Dispatch Celery background task: updates order, HTTP shipping call, writes audit log", "params": [], "body": '{"order_id": 1}', "category": "Celery Background Tasks"},
-            {"name": "Async Sales Report Task (S3 CSV)", "url": "/api/celery/sales-report/", "method": "POST", "description": "Dispatch Celery task that aggregates sales, generates CSV, and uploads to MinIO S3", "params": [], "body": '{"title": "Automated Nightly Report", "fail": false}', "category": "Celery Background Tasks"},
+            {"name": "Async Sales Report Task (S3 CSV)", "url": "/api/celery/sales-report/", "method": "POST", "description": "Dispatch Celery task that aggregates sales, generates CSV, and uploads to SeaweedFS S3", "params": [], "body": '{"title": "Automated Nightly Report", "fail": false}', "category": "Celery Background Tasks"},
             {"name": "Flaky Retry Task (Retry Spans)", "url": "/api/celery/flaky/", "method": "POST", "description": "Dispatch Celery task designed to fail and retry before succeeding", "params": [], "body": '{"fail_count": 2}', "category": "Celery Background Tasks"},
             {"name": "Publish Demo Task", "url": "/api/celery/publish/", "method": "POST", "description": "Publish standard demo_task to RabbitMQ", "params": [], "body": '{"value": 10, "fail": false}', "category": "Celery Background Tasks"},
 

@@ -488,7 +488,7 @@ run_burst_cycle() {
         send_req "POST" "/api/celery/publish/" "{\"value\": ${rnd}, \"fail\": false}" "Burst: Celery Async Task [value=${rnd}]" "$tenant"
       else
         local op_idx=$((RANDOM % ${#s3_ops[@]}))
-        send_req "GET" "/api/s3-storage/?op=${s3_ops[$op_idx]}" "" "Burst: MinIO S3 [${s3_ops[$op_idx]}]" "$tenant"
+        send_req "GET" "/api/s3-storage/?op=${s3_ops[$op_idx]}" "" "Burst: SeaweedFS S3 [${s3_ops[$op_idx]}]" "$tenant"
       fi
       ;;
     10)
