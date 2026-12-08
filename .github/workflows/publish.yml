@@ -30,8 +30,8 @@ jobs:
         shell: bash
         run: |
           build_venv=$(mktemp -d "$RUNNER_TEMP/tp-trace-build.XXXXXX")
-          uv venv --python 3.11 "$build_venv"
-          uv pip install --python "$build_venv/bin/python" 'build>=1.0.0'
+          uv python install 3.11
+          make install PYTHON="$(uv python find 3.11)" VENV="$build_venv"
           make build VENV="$build_venv"
           echo "dist_dir=$PWD/dist" >> "$GITHUB_OUTPUT"
 
