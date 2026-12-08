@@ -41,7 +41,7 @@ logger = logging.getLogger("tp_trace.integrations.celery")
 class TpTraceCeleryInstrumentor(CeleryInstrumentor):
     """Subclass of CeleryInstrumentor owning distinct signal receivers and telemetry lifecycle."""
 
-    _instance: Optional["TpTraceCeleryInstrumentor"] = None
+    _instance: Optional["TpTraceCeleryInstrumentor"] = None  # type: ignore[assignment]
 
     def __init__(self) -> None:
         super().__init__()
