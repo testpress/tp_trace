@@ -509,6 +509,7 @@ class SDKConfig:
             "AUTO_PATCH",
             "extract_trace_context",
             "EXTRACT_TRACE_CONTEXT",
+            # Deprecated N+1 knobs are ignored rather than becoming resource tags.
             "n_plus_one_duplicate_threshold",
             "N_PLUS_ONE_DUPLICATE_THRESHOLD",
             "n_plus_one_min_cumulative_duration_ms",
