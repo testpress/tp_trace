@@ -1,0 +1,48 @@
+name: Publish to PyPI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pypi-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.28'
+          enable-cache: false
+
+      - name: Build release distributions
+        id: build
+        shell: bash
+        run: |
+          build_venv=$(mktemp -d "$RUNNER_TEMP/tp-trace-build.XXXXXX")
+          uv python install 3.11
+          make install PYTHON="$(uv python find 3.11)" VENV="$build_venv"
+          make build VENV="$build_venv"
+          echo "dist_dir=$PWD/dist" >> "$GITHUB_OUTPUT"
+
+      - name: Publish wheel and source distribution
+        shell: bash
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.UV_PUBLISH_TOKEN }}
+          DIST_DIR: ${{ steps.build.outputs.dist_dir }}
+        run: |
+          if [[ -z "$UV_PUBLISH_TOKEN" ]]; then
+            echo "Set the UV_PUBLISH_TOKEN repository secret before publishing." >&2
+            exit 1
+          fi
+          uv publish --check-url https://pypi.org/simple/ "$DIST_DIR"/*
