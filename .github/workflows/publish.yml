@@ -1,0 +1,73 @@
+name: Publish to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example, v0.4.4)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pypi-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Enter a release tag in the form vX.Y.Z." >&2
+            exit 1
+          fi
+          release_commit=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+          git merge-base --is-ancestor "$release_commit" HEAD
+          git checkout --detach "$release_commit"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.28'
+          enable-cache: false
+
+      - name: Build release distributions
+        id: build
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          version=$(uv run --no-project --python 3.11 python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [[ "$RELEASE_TAG" != "v$version" ]]; then
+            echo "The release tag must match the package version (v$version)." >&2
+            exit 1
+          fi
+
+          dist_dir=$(mktemp -d "$RUNNER_TEMP/tp-trace-dist.XXXXXX")
+          uv build --python 3.11 --out-dir "$dist_dir"
+          echo "dist_dir=$dist_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Publish wheel and source distribution
+        shell: bash
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.UV_PUBLISH_TOKEN }}
+          DIST_DIR: ${{ steps.build.outputs.dist_dir }}
+        run: |
+          if [[ -z "$UV_PUBLISH_TOKEN" ]]; then
+            echo "Set the UV_PUBLISH_TOKEN repository secret before publishing." >&2
+            exit 1
+          fi
+          uv publish --check-url https://pypi.org/simple/ "$DIST_DIR"/*
