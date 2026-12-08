@@ -957,6 +957,9 @@ def test_celery_context_propagation_nested_request_headers_fallback():
         def __init__(self, headers):
             self.headers = headers
 
+        def get(self, key, default=None):
+            return getattr(self, key, default)
+
     class TaskWithStrictRequest:
         name = "sample.tasks.strict_headers"
 
