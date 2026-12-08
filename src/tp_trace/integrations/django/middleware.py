@@ -202,19 +202,15 @@ def _finalize_unended_root_span(official_middleware: Any, request: Any, exc: Bas
         # but only when _tp_request_context was initialized (ensuring outer scopes remain uncorrupted).
         ctx = getattr(request, "_tp_request_context", None)
         if ctx is not None:
-            tracker_token = ctx[0] if len(ctx) > 0 else None
-            route_token = ctx[1] if len(ctx) > 1 else None
-            view_token = ctx[2] if len(ctx) > 2 else None
+            route_token = ctx[0] if len(ctx) > 0 else None
+            view_token = ctx[1] if len(ctx) > 1 else None
 
             from tp_trace.route_context import (
-                reset_request_db_tracker,
                 reset_request_route,
                 reset_request_tags,
                 reset_request_view,
             )
 
-            if tracker_token is not None:
-                attempt(reset_request_db_tracker, tracker_token, _label="reset_db_tracker")
             if view_token is not None:
                 attempt(reset_request_view, view_token, _label="reset_view")
             if route_token is not None:

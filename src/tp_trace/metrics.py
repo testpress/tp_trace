@@ -1,6 +1,6 @@
 """Metrics recorder for tp_trace.
 
-Manages N+1 anomaly detection metrics and cardinality diagnostics.
+Manages request time breakdown metrics and cardinality diagnostics.
 RED metrics (calls_total, duration_milliseconds) are now aggregated by the
 OpenTelemetry Collector's spanmetrics connector from 100% of finished spans,
 eliminating per-worker metric streams and in-process histogram overhead.
@@ -78,7 +78,7 @@ _ACTIVE_RECORDER: Optional["RedMetricsRecorder"] = None
 
 
 class RedMetricsRecorder:
-    """Records custom N+1 and cardinality diagnostic metrics."""
+    """Records custom request time breakdown and cardinality diagnostic metrics."""
 
     def __init__(
         self,
@@ -102,18 +102,11 @@ class RedMetricsRecorder:
         self.meter = meter_provider.get_meter("tp_trace")
         self.metric_cardinality_limit = max(1, int(getattr(config, "metric_cardinality_limit", 5000))) if config else 5000
         self._metric_series_lock = threading.RLock()
-        self._repeated_query_series: Set[Tuple[Tuple[str, str], ...]] = set()
-        self._repeated_query_owners: Set[Tuple[str, str]] = set()
         self._breakdown_series: Set[Tuple[Tuple[str, str], ...]] = set()
         self._breakdown_owners: Set[Tuple[str, str]] = set()
         self._admitted_diagnostic_services: Set[str] = set()
 
-        # Instrument contracts for N+1 anomaly detection and cardinality diagnostics:
-        self.repeated_query_affected_requests_total: Counter = self.meter.create_counter(
-            name="apm_repeated_query_affected_requests_total",
-            description="Total HTTP requests affected by detected repeated query (potential N+1) patterns",
-            unit="1",
-        )
+        # Instrument contracts for request time breakdown and cardinality diagnostics:
         self.cardinality_grouping_total: Counter = self.meter.create_counter(
             name="apm_cardinality_grouping_total",
             description="Total observations grouped into __other__ due to cardinality limits",
@@ -174,7 +167,7 @@ class RedMetricsRecorder:
 
             # Metric series tracked
             with self._metric_series_lock:
-                series_count = len(self._repeated_query_series)
+                series_count = len(self._breakdown_series)
             yield Observation(
                 series_count,
                 {
@@ -239,13 +232,12 @@ class RedMetricsRecorder:
                 worker_identity = get_process_worker_identity(prefix=self.worker_id_prefix)
                 self._cached_identity = (current_pid, worker_identity)
 
-            valid_scopes = {"operation", "route", "service", "metric_series", "repeated_queries", "request_breakdown"}
+            valid_scopes = {"operation", "route", "service", "metric_series", "request_breakdown"}
             valid_causes = {
                 "operation_limit",
                 "route_limit",
                 "service_limit",
                 "metric_series_limit",
-                "repeated_query_series_limit",
                 "request_breakdown_series_limit",
             }
             norm_scope = scope if scope in valid_scopes else "unknown"
@@ -412,86 +404,6 @@ class RedMetricsRecorder:
         Retained for backward compatibility so callers do not need changes.
         """
 
-    def record_repeated_query_affected_request(
-        self,
-        *,
-        method: str,
-        route: str,
-        service: str = "django",
-        project_name: Optional[str] = None,
-        cluster_name: Optional[str] = None,
-        extra_attributes: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        """Record one request affected by a repeated-query candidate.
-
-        Fail-safe: Any error during recording is safely absorbed and never disrupts
-        the host application.
-        Strict low-cardinality label allowlist: normalized service, http.route, http.method,
-        project_name, cluster_name, metric_source, and worker_id. Request tags,
-        including institute, remain trace attributes and never split metric series.
-        Never emits raw SQL, query text, or trace IDs. ``worker_id`` keeps independent
-        process counters from being merged into one reset-prone stream by the Collector.
-        The configured cardinality limit admits detailed series independently
-        of RED metrics. Excess combinations share one overflow series per
-        admitted project/cluster and one shared series for new owners.
-        """
-        try:
-            cfg = self.config
-            resolved_project = project_name or (cfg.project_name if cfg else None) or "default"
-            resolved_cluster = cluster_name or (cfg.cluster_name if cfg else None) or ""
-
-            attributes: Dict[str, Any] = {
-                "project_name": str(resolved_project),
-                "cluster_name": str(resolved_cluster),
-                "normalized_service": str(service or "django"),
-                "http.method": str(method or "GET"),
-                "http.route": str(route),
-                "metric_source": "tp_trace_sdk",
-            }
-
-            # Counter streams from forked workers must remain distinct. The dashboard
-            # sums across this bounded identity label when calculating request totals.
-            current_pid = os.getpid()
-            cached_ident = self._cached_identity
-            if cached_ident is not None and cached_ident[0] == current_pid:
-                worker_identity = cached_ident[1]
-            else:
-                worker_identity = get_process_worker_identity(prefix=self.worker_id_prefix)
-                self._cached_identity = (current_pid, worker_identity)
-            attributes["worker_id"] = worker_identity
-
-            key = tuple(sorted((str(k), str(v)) for k, v in attributes.items()))
-            owner = (str(resolved_project), str(resolved_cluster))
-            with self._metric_series_lock:
-                if key not in self._repeated_query_series:
-                    if len(self._repeated_query_series) < self.metric_cardinality_limit:
-                        self._repeated_query_series.add(key)
-                        self._repeated_query_owners.add(owner)
-                    else:
-                        if owner not in self._repeated_query_owners:
-                            owner = ("__other__", "__other__")
-                        self.record_cardinality_grouping(
-                            service=str(service or "django"),
-                            scope="repeated_queries",
-                            cause="repeated_query_series_limit",
-                            project_name=owner[0],
-                            cluster_name=owner[1],
-                        )
-                        # Keep counts while bounding every varying dimension,
-                        # including tenant and owner values.
-                        attributes = {
-                            "project_name": owner[0],
-                            "cluster_name": owner[1],
-                            "normalized_service": "__other__",
-                            "http.method": "__other__",
-                            "http.route": "__other__",
-                            "metric_source": "tp_trace_sdk",
-                            "worker_id": worker_identity,
-                        }
-            self.repeated_query_affected_requests_total.add(1, attributes)
-        except Exception as exc:
-            logger.debug("Failed to record repeated query anomaly metric: %s", exc)
-
 
 def create_red_metrics_recorder(
     config: Optional[SDKConfig] = None,
@@ -558,7 +470,6 @@ def create_red_metrics_recorder(
 
     views: List[View] = []
     if view_kwargs:
-        views.append(View(instrument_name="apm_repeated_query_affected_requests_total", **view_kwargs))
         views.append(View(instrument_name="apm_cardinality_grouping_total", **view_kwargs))
         views.append(View(instrument_name="apm_request_time_breakdown_milliseconds_total", **view_kwargs))
 
@@ -697,39 +608,6 @@ def record_dependency_span(
         subdomain=subdomain,
         extra_attributes=extra_attributes,
     )
-
-
-def record_repeated_query_affected_request(
-    *,
-    method: str,
-    route: str,
-    service: str = "django",
-    project_name: Optional[str] = None,
-    cluster_name: Optional[str] = None,
-    extra_attributes: Optional[Dict[str, Any]] = None,
-) -> None:
-    """Record one request affected by a repeated-query candidate.
-
-    Idempotent and safe: if no recorder is active or disabled, this is a no-op.
-    """
-    recorder = _ACTIVE_RECORDER
-    if recorder is None:
-        return
-
-    if recorder.config and recorder.config.disabled:
-        return
-
-    recorder.record_repeated_query_affected_request(
-        method=method,
-        route=route,
-        service=service,
-        project_name=project_name,
-        cluster_name=cluster_name,
-        extra_attributes=extra_attributes,
-    )
-
-
-record_repeated_query_pattern = record_repeated_query_affected_request
 
 
 def record_cardinality_grouping(
