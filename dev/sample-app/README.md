@@ -2,7 +2,7 @@
 
 This directory is a comprehensive e-commerce and observability demo Django application used to exercise the `tp_trace` APM SDK integrations and verify OpenTelemetry traces, RED metrics, flamegraphs, and error diagnostics.
 
-To run it with local PostgreSQL instances (Primary + 3 Replicas + PgBouncer), Redis, RabbitMQ, Celery workers, MinIO S3, the Collector, Tempo, Prometheus, and Grafana, follow the [development setup](../../README.md).
+To run it with local PostgreSQL instances (Primary + 3 Replicas + PgBouncer), Redis, RabbitMQ, Celery workers, SeaweedFS S3, the Collector, Tempo, Prometheus, and Grafana, follow the [development setup](../../README.md).
 
 ## Architecture & Endpoints
 
@@ -23,7 +23,7 @@ The sample application covers multiple real-world services and failure modes:
   - Custom OpenTelemetry span attributes (`ecommerce.order_id`, `ecommerce.total_amount`, `customer.tier`)
 - `GET /api/orders/` & `GET /api/orders/<id>/`: Order querying with `prefetch_related` and status filters (`?status=completed`).
 - `POST /api/orders/<id>/cancel/`: Restocks inventory in transaction, writes audit log on `slave3`, and evicts cache.
-- `GET /api/orders/<id>/invoice/`: Generates invoice JSON/PDF and saves/checks S3 MinIO storage.
+- `GET /api/orders/<id>/invoice/`: Generates invoice JSON/PDF and saves/checks SeaweedFS S3 storage.
 - `GET /api/customers/` & `GET /api/customers/<id>/stats/`: Customer profiles, tiers (`bronze`, `silver`, `gold`, `platinum`), and lifetime spend calculations.
 - `GET /api/categories/` & `GET /api/categories/<id>/products/`: Category hierarchy with cached product lookups.
 - `GET /api/products/low-stock/`: Query products below inventory thresholds.
@@ -41,7 +41,7 @@ The sample application covers multiple real-world services and failure modes:
 
 ### 5. Celery Asynchronous Workflows
 - `POST /api/celery/order-fulfillment/`: Background fulfillment worker with shipping call and audit logging.
-- `POST /api/celery/sales-report/`: Background analytical report worker generating CSVs uploaded directly to MinIO S3.
+- `POST /api/celery/sales-report/`: Background analytical report worker generating CSVs uploaded directly to SeaweedFS S3.
 - `POST /api/celery/flaky/`: Flaky task demonstrating Celery retry spans and error tracking.
 - `GET /api/celery/status/<task_id>/`: Query background task state and execution results.
 - `POST /api/celery/publish/`: Classic demo task (double value / simulated failure).

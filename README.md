@@ -66,7 +66,7 @@ Once `make rebuild` or `make up` completes, local services are accessible at:
 | **Tempo OTLP/gRPC** | `localhost:4327` | Traces ingress |
 | **Collector OTLP** | `localhost:4318` (HTTP) / `4317` (gRPC) | Application telemetry ingress |
 | **Collector Health** | <http://localhost:13133/> | Health probe endpoint |
-| **MinIO Console** | <http://localhost:9003> | S3-compatible trace object storage |
+| **SeaweedFS Filer** | <http://localhost:9003> | S3-compatible object storage & filer UI |
 
 ### Generate and Inspect Telemetry
 

@@ -139,21 +139,31 @@ services:
         aliases:
           - rabbitmq
 
-  minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
-    container_name: tp-minio
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.50
+    container_name: tp-seaweedfs
     restart: on-failure:5
-    command: ["server", "/data", "--console-address", ":9001"]
-    environment:
-      MINIO_ROOT_USER: mock_access_key
-      MINIO_ROOT_PASSWORD: mock_secret_key
+    command:
+      [
+        "server",
+        "-dir=/data",
+        "-filer",
+        "-s3",
+        "-s3.port=9000",
+        "-s3.allowEmptyFolder",
+        "-ip=seaweedfs",
+      ]
     ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${MINIO_PORT:-9002}:9000"
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${MINIO_CONSOLE_PORT:-9003}:9001"
+      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${SEAWEEDFS_PORT:-9002}:9000"
+      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${SEAWEEDFS_FILER_PORT:-9003}:8888"
     volumes:
-      - minio_data:/data
+      - seaweedfs_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sf http://localhost:9333/cluster/status >/dev/null && curl -sf http://localhost:8888/ >/dev/null && curl -sf http://localhost:9000/ >/dev/null || exit 1",
+        ]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -161,7 +171,7 @@ services:
     networks:
       tp-net:
         aliases:
-          - minio
+          - seaweedfs
 
   tempo:
     image: grafana/tempo:2.4.1
@@ -304,7 +314,7 @@ services:
       DJANGO_REDIS_URL: redis://redis:6379/1
       DJANGO_DEV_APP_PORT: ${APP_PORT:-8002}
       TP_TRACE_ENDPOINT: ${TP_TRACE_ENDPOINT:-http://otel-collector:4318}
-      S3_ENDPOINT_URL: http://minio:9000
+      S3_ENDPOINT_URL: http://seaweedfs:9000
       CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
       GUNICORN_WORKERS: "2"
     volumes:
@@ -327,7 +337,7 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      minio:
+      seaweedfs:
         condition: service_healthy
       external-api:
         condition: service_started
@@ -354,7 +364,7 @@ services:
       EXTERNAL_API_URL: http://external-api:8080/get
       DJANGO_REDIS_URL: redis://redis:6379/1
       TP_TRACE_ENDPOINT: ${TP_TRACE_ENDPOINT:-http://otel-collector:4318}
-      S3_ENDPOINT_URL: http://minio:9000
+      S3_ENDPOINT_URL: http://seaweedfs:9000
       CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
       CELERY_TASK_ALWAYS_EAGER: "false"
       TP_TRACE_PROJECT_NAME: otel-sample
@@ -396,7 +406,7 @@ volumes:
   slave1_data:
   slave2_data:
   slave3_data:
-  minio_data:
+  seaweedfs_data:
   tempo_data:
   prometheus_data:
   grafana_data:
