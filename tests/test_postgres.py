@@ -1234,11 +1234,17 @@ def test_async_concurrent_db_wrapper_isolation():
     shared_conn = MockDatabaseConnection(alias="default")
     shared_cursor = MockRawCursor(rowcount=1)
 
+    import contextvars
+
     async def run_query(idx: int):
         def _exec(sql, params, many, context):
             return idx
 
-        return await asyncio.to_thread(
+        loop = asyncio.get_running_loop()
+        ctx = contextvars.copy_context()
+        return await loop.run_in_executor(
+            None,
+            ctx.run,
             tp_trace_django_db_execute_wrapper,
             _exec,
             f"SELECT * FROM async_items WHERE id = {idx}",
