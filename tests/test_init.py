@@ -588,7 +588,15 @@ def test_safe_span_exporter_normalizes_real_readable_spans():
     assert len(finished) == 1
     exported_span = finished[0]
     assert exported_span.attributes.get("normalized.service") == "postgres"
-    assert exported_span.attributes.get("normalized.operation") == "SELECT * FROM users"
+    assert exported_span.attributes.get("normalized.operation") == "db.query"
+
+    with tracer.start_as_current_span("client_query_semconv") as span:
+        span.set_attribute("db.system.name", "postgresql")
+        span.set_attribute("db.query.text", "SELECT * FROM users WHERE secret = 'private'")
+
+    exported_semconv = memory_exporter.get_finished_spans()[1]
+    assert exported_semconv.attributes.get("normalized.service") == "postgres"
+    assert exported_semconv.attributes.get("normalized.operation") == "db.query"
 
 
 def test_unreachable_collector_never_crashes_application():

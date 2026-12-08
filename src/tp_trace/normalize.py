@@ -25,7 +25,8 @@ def _set_attr(span: Any, key: str, value: Any) -> None:
 
 
 def _infer_operation(span: Any, attrs: Dict[str, Any], svc: Optional[str]) -> Optional[str]:
-    if svc == "redis" or attrs.get("db.system") == "redis":
+    db_system = attrs.get("db.system") or attrs.get("db.system.name")
+    if svc == "redis" or db_system == "redis":
         if attrs.get("db.redis.pipeline_length") is not None and attrs.get("db.redis.pipeline_length") != 0:
             return "redis.pipeline"
         if attrs.get("db.operation"):
@@ -33,8 +34,8 @@ def _infer_operation(span: Any, attrs: Dict[str, Any], svc: Optional[str]) -> Op
         name = getattr(span, "name", "") or ""
         raw = str(name).replace("🔸", "").replace("REDIS:", "").replace("redis:", "").strip().lower()
         return f"redis.{raw}" if raw else "redis.command"
-    elif svc in ("postgres", "pgbouncer") or attrs.get("db.system") in ("postgres", "postgresql"):
-        return attrs.get("db.statement") or "postgres.query"
+    elif svc in ("postgres", "pgbouncer") or db_system in ("postgres", "postgresql"):
+        return "db.query"
     elif svc == "django":
         route_val = attrs.get("http.route_template") or attrs.get("http.route")
         method = attrs.get("http.method")
@@ -43,8 +44,8 @@ def _infer_operation(span: Any, attrs: Dict[str, Any], svc: Optional[str]) -> Op
         return getattr(span, "name", "")
     elif attrs.get("rpc.service") and attrs.get("rpc.method"):
         return f"{attrs.get('rpc.service')}.{attrs.get('rpc.method')}"
-    elif attrs.get("db.statement"):
-        return attrs.get("db.statement")
+    elif db_system or attrs.get("db.statement") or attrs.get("db.query.text"):
+        return attrs.get("db.operation") or attrs.get("db.operation.name") or "db.query"
     elif attrs.get("http.method") and (attrs.get("http.route_template") or attrs.get("http.route")):
         route_val = attrs.get("http.route_template") or attrs.get("http.route")
         return f"{attrs.get('http.method')} {route_val}"
@@ -103,15 +104,16 @@ def normalize_span_attributes(span: Any) -> None:
             return
 
         # Strip http attrs from DB/cache
-        svc_cand = attrs.get("normalized.service") or attrs.get("db.system") or ""
-        if attrs.get("db.system") or svc_cand in ("redis", "postgres", "pgbouncer"):
+        db_system = attrs.get("db.system") or attrs.get("db.system.name")
+        svc_cand = attrs.get("normalized.service") or db_system or ""
+        if db_system or svc_cand in ("redis", "postgres", "pgbouncer"):
             for bad_key in ("http.method", "http.request.method", "http.route"):
                 delete_attribute_safe(span, bad_key)
 
         # Normalize service
         if not attrs.get("normalized.service"):
             svc = (
-                attrs.get("peer.service") or attrs.get("db.system") or attrs.get("rpc.system") or attrs.get("component")
+                attrs.get("peer.service") or db_system or attrs.get("rpc.system") or attrs.get("component")
             )
             if svc == "postgresql":
                 svc = "postgres"

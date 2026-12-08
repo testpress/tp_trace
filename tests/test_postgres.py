@@ -128,7 +128,12 @@ def test_select_creates_span():
     spans = exporter.get_finished_spans()
     assert len(spans) == 1
     span = spans[0]
-    assert span.name == "🟢 SELECT id, name FROM users WHERE active = ?"
+    assert span.name == "db.query"
+    assert span.attributes["db.query.text"] == "SELECT id, name FROM users WHERE active = 1"
+    assert span.attributes["normalized.service"] == "postgres"
+    assert span.attributes["normalized.operation"] == "db.query"
+    for legacy_key in ("db.statement", "db.statement.fingerprint", "db.statement.full", "db.query.summary", "resource.name"):
+        assert legacy_key not in span.attributes
     assert span.kind == SpanKind.CLIENT
     assert span.attributes["db.system"] == "postgresql"
     assert span.attributes["db.operation"] == "SELECT"
@@ -145,8 +150,8 @@ def test_select_creates_span():
     assert span.status.status_code == StatusCode.OK
 
 
-def test_sanitized_sql_in_attributes():
-    """Verify raw parameters and values are sanitized in db.statement."""
+def test_query_text_preserves_sql_for_collector_and_drops_legacy_attrs():
+    """Verify db.query.text carries raw SQL for Collector redaction and omits duplicate/metric SQL attrs."""
     exporter = InMemorySpanExporter()
     tp_trace.init(project_name="postgres-test-svc", exporter=exporter, export_batch=False)
 
@@ -154,16 +159,18 @@ def test_sanitized_sql_in_attributes():
     mock_db = MockDatabaseConnection(alias="default")
     wrapper = CursorWrapper(raw_cursor, mock_db)
 
-    wrapper.execute("SELECT * FROM sensitive_users WHERE email = 'secret@example.com' AND age >= 21")
+    raw_sql = "SELECT * FROM sensitive_users WHERE email = 'secret@example.com' AND age >= 21"
+    wrapper.execute(raw_sql)
 
     spans = exporter.get_finished_spans()
     assert len(spans) == 1
     span = spans[0]
 
-    statement = span.attributes["db.statement"]
-    assert "secret@example.com" not in statement
-    assert "21" not in statement
-    assert statement == "SELECT * FROM sensitive_users WHERE email = ? AND age >= ?"
+    assert span.name == "db.query"
+    assert span.attributes["db.query.text"] == raw_sql
+    assert span.attributes["normalized.operation"] == "db.query"
+    for legacy_key in ("db.statement", "db.statement.fingerprint", "db.statement.full", "db.query.summary", "resource.name"):
+        assert legacy_key not in span.attributes
 
 
 def test_primary_role_detected():
@@ -349,7 +356,8 @@ def test_executemany_creates_span():
     assert len(spans) == 1
     span = spans[0]
 
-    assert span.name == "🟢 INSERT INTO items (name, price) VALUES (%s, %s)"
+    assert span.name == "db.query"
+    assert span.attributes["db.query.text"] == "INSERT INTO items (name, price) VALUES (%s, %s)"
     assert span.kind == SpanKind.CLIENT
     assert span.attributes["db.operation"] == "INSERT"
     assert span.attributes["db.row_count"] == 3
@@ -423,7 +431,8 @@ def test_patch_all_enables_postgres():
     spans = exporter.get_finished_spans()
     db_spans = [s for s in spans if s.attributes.get("db.system") == "postgresql"]
     assert len(db_spans) == 1
-    assert db_spans[0].name == "🟢 SELECT ?"
+    assert db_spans[0].name == "db.query"
+    assert db_spans[0].attributes["db.query.text"] == "SELECT 1"
 
 
 def test_django_request_waterfall_with_db():
@@ -455,7 +464,9 @@ def test_django_request_waterfall_with_db():
         assert len(db_spans) == 1
 
         db_span = db_spans[0]
-        assert db_span.name == "🟢 SELECT id, name FROM products WHERE category = ?"
+        assert db_span.name == "db.query"
+        assert db_span.attributes["db.query.text"] == "SELECT id, name FROM products WHERE category = 'books'"
+        assert db_span.attributes["normalized.operation"] == "db.query"
         assert db_span.context.trace_id == req_span.context.trace_id
         assert db_span.attributes["db.role"] == "replica"
         assert "peer.service" not in db_span.attributes
@@ -514,19 +525,22 @@ def test_repeated_queries_emit_sanitized_spans_without_n_plus_one_tracking():
         db_spans = [s for s in spans if s.attributes.get("db.system") == "postgresql"]
         assert len(db_spans) == 20
 
-        expected_stmt = "SELECT id, name FROM products WHERE id = ? AND secret = ?"
-        for db_span in db_spans:
-            assert db_span.name == f"🟢 {expected_stmt}"
-            assert db_span.attributes["db.statement"] == expected_stmt
-            assert db_span.attributes["db.statement.fingerprint"] == expected_stmt
-            assert db_span.attributes["db.statement.full"] == expected_stmt
-            assert db_span.attributes["db.query.text"] == expected_stmt
-            assert db_span.attributes["db.query.summary"] == "SELECT products"
+        for item_id, db_span in enumerate(db_spans):
+            expected_sql = f"SELECT id, name FROM products WHERE id = {item_id} AND secret = 'secret-{item_id}'"
+            assert db_span.name == "db.query"
+            assert db_span.attributes["db.query.text"] == expected_sql
             assert db_span.attributes["db.operation"] == "SELECT"
             assert db_span.attributes["normalized.service"] == "postgres"
-            assert db_span.attributes["normalized.operation"] == expected_stmt
+            assert db_span.attributes["normalized.operation"] == "db.query"
             assert db_span.attributes["django.route"] == "/api/db-repeated/"
-            assert "secret-" not in str(dict(db_span.attributes))
+            for legacy_key in (
+                "db.statement",
+                "db.statement.fingerprint",
+                "db.statement.full",
+                "db.query.summary",
+                "resource.name",
+            ):
+                assert legacy_key not in db_span.attributes
 
         assert req_span.attributes["http.route_template"] == "/api/db-repeated/"
         assert req_span.attributes["django.route"] == "/api/db-repeated/"
@@ -662,10 +676,12 @@ def test_db_span_carries_alias_and_physical_db_name():
     assert len(spans) == 1
 
     span = spans[0]
-    assert span.name == "🟢 SELECT users_user.id FROM users_user WHERE is_active = ?"
+    assert span.name == "db.query"
     assert "peer.service" not in span.attributes
     assert span.attributes["db.name"] == "testpress"
-    assert span.attributes["db.statement"] == "SELECT users_user.id FROM users_user WHERE is_active = ?"
+    assert span.attributes["db.query.text"] == "SELECT users_user.id FROM users_user WHERE is_active = 1"
+    assert span.attributes["normalized.operation"] == "db.query"
+    assert "db.statement" not in span.attributes
     assert span.attributes["db.row_count"] == 3
     assert span.kind == SpanKind.CLIENT
 
@@ -702,7 +718,7 @@ def test_pgbouncer_single_query_span():
     assert len(spans) == 1
     span = spans[0]
 
-    assert span.name == "🟢 SELECT * FROM auth_user WHERE id = ?"
+    assert span.name == "db.query"
     assert span.kind == SpanKind.CLIENT
     assert span.attributes["db.system"] == "postgresql"
     assert span.attributes["db.system.name"] == "postgresql"
@@ -714,7 +730,9 @@ def test_pgbouncer_single_query_span():
     assert span.attributes["db.name"] == "django_otel"
     assert span.attributes["db.namespace"] == "django_otel"
     assert span.attributes["db.operation.name"] == "SELECT"
-    assert span.attributes["db.query.summary"] == "SELECT auth_user"
+    assert span.attributes["db.query.text"] == "SELECT * FROM auth_user WHERE id = 1"
+    assert span.attributes["normalized.operation"] == "db.query"
+    assert "db.query.summary" not in span.attributes
     assert span.attributes["db.response.returned_rows"] == 5
 
 
@@ -801,7 +819,8 @@ def test_pgbouncer_execute_wrapper_single_span():
     assert len(spans) == 1
     span = spans[0]
 
-    assert span.name == "🟢 SELECT id FROM auth_user WHERE is_staff = ?"
+    assert span.name == "db.query"
+    assert span.attributes["db.query.text"] == "SELECT id FROM auth_user WHERE is_staff = 1"
     assert span.attributes["db.system"] == "postgresql"
     assert span.attributes["db.connection.pool"] == "pgbouncer"
     assert span.attributes["server.port"] == 6432
@@ -851,7 +870,8 @@ def test_django_native_execute_wrapper_creates_span():
     spans = exporter.get_finished_spans()
     assert len(spans) == 1
     span = spans[0]
-    assert span.name == "🟢 SELECT id FROM items WHERE active = ?"
+    assert span.name == "db.query"
+    assert span.attributes["db.query.text"] == "SELECT id FROM items WHERE active = 1"
     assert span.attributes["db.role"] == "replica"
     assert span.attributes["db.instance"] == "slave1"
     assert span.attributes["db.row_count"] == 3
@@ -908,7 +928,8 @@ def test_no_duplicate_spans_when_cursorwrapper_and_execute_wrappers_coexist():
     spans = exporter.get_finished_spans()
     # There MUST be exactly 1 span, not 2 nested duplicate spans
     assert len(spans) == 1
-    assert spans[0].name == "🟢 SELECT * FROM users WHERE active = ?"
+    assert spans[0].name == "db.query"
+    assert spans[0].attributes["db.query.text"] == "SELECT * FROM users WHERE active = 1"
     assert spans[0].attributes["db.instance"] == "default"
 
 
@@ -1049,30 +1070,39 @@ def test_successful_query_runs_statement_exactly_once():
     assert len(exporter.get_finished_spans()) == 1
 
 
-def test_db_statement_and_full_statement_separation():
-    """Verify that db.statement contains bounded normalized SQL while db.statement.full contains complete SQL."""
-    from tp_trace.integrations.postgres.cursor import _build_db_span_context
+def test_query_text_bounded_to_4096_without_legacy_statement_attrs():
+    """Verify db.query.text is bounded at 4096 chars and duplicate SQL/metric attrs are omitted."""
+    from tp_trace.integrations.postgres.cursor import _MAX_QUERY_TEXT_LENGTH, _build_db_span_context
 
     conn = MockDatabaseConnection(alias="default", vendor="postgresql", host="localhost", port=5432, db_name="shop")
 
-    # 1. Normal query with dynamic IN list and comment
+    # 1. Normal query keeps SQL in db.query.text with fixed span/operation names
     sql1 = "SELECT /* comment */ id, name FROM large_table WHERE id IN (%s, %s, %s)"
-    _, attrs1 = _build_db_span_context(sql1, conn)
-    assert attrs1["db.statement"] == "SELECT id, name FROM large_table WHERE id IN (?)"
-    assert attrs1["db.statement.fingerprint"] == attrs1["db.statement"]
-    assert attrs1["resource.name"] == attrs1["db.statement"]
-    assert "/* comment */" not in attrs1["db.statement"]
+    span_name1, attrs1 = _build_db_span_context(sql1, conn)
+    assert span_name1 == "db.query"
+    assert attrs1["db.query.text"] == sql1
+    assert attrs1["normalized.operation"] == "db.query"
+    for legacy_key in ("db.statement", "db.statement.fingerprint", "db.statement.full", "db.query.summary", "resource.name"):
+        assert legacy_key not in attrs1
 
-    # 2. Long query exceeding 256 chars gets bounded
-    long_cols = ", ".join([f'"col_{i}"' for i in range(80)])
+    # 2. Long query exceeding 4096 chars gets bounded
+    long_cols = ", ".join([f'"col_{i}"' for i in range(800)])
     sql2 = f"SELECT {long_cols} FROM large_table WHERE id = %s"
-    _, attrs2 = _build_db_span_context(sql2, conn)
+    assert len(sql2) > _MAX_QUERY_TEXT_LENGTH
+    span_name2, attrs2 = _build_db_span_context(sql2, conn)
 
-    assert len(attrs2["db.statement"]) <= 256
-    assert attrs2["db.statement"].endswith("...")
-    assert attrs2["db.statement.fingerprint"] == attrs2["db.statement"]
-    assert len(attrs2["db.statement.full"]) > len(attrs2["db.statement"])
-    assert attrs2["db.query.text"] == attrs2["db.statement.full"]
+    assert span_name2 == "db.query"
+    assert len(attrs2["db.query.text"]) == _MAX_QUERY_TEXT_LENGTH
+    assert attrs2["db.query.text"] == sql2[:_MAX_QUERY_TEXT_LENGTH]
+    assert attrs2["normalized.operation"] == "db.query"
+
+    # 3. Bytes and None SQL coerce cleanly
+    _, attrs_bytes = _build_db_span_context(b"SELECT 1", conn)
+    assert attrs_bytes["db.query.text"] == "SELECT 1"
+    assert attrs_bytes["db.operation"] == "SELECT"
+    _, attrs_none = _build_db_span_context(None, conn)
+    assert attrs_none["db.query.text"] == ""
+    assert attrs_none["db.operation"] == "QUERY"
 
 
 def test_db_execute_wrapper_suppresses_downstream_driver_instrumentation():
@@ -1138,7 +1168,15 @@ def test_postgres_integration_does_not_touch_connections_before_apps_ready(monke
         integration.uninstrument()
 
 
-def test_large_valid_query_retains_safe_sql_and_executes_once():
+def test_large_query_bounds_query_text_and_executes_once(monkeypatch):
+    import tp_trace.sanitize as sanitization
+
+    monkeypatch.setattr(
+        sanitization,
+        "sanitize_sql",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("sanitize_sql should not run")),
+    )
+
     exporter = InMemorySpanExporter()
     tp_trace.init(project_name="postgres-test-svc", exporter=exporter, export_batch=False)
     raw_cursor = MockRawCursor()
@@ -1150,7 +1188,71 @@ def test_large_valid_query_retains_safe_sql_and_executes_once():
     spans = exporter.get_finished_spans()
     assert len(spans) == 1
     attrs = spans[0].attributes
-    assert attrs["db.statement"].startswith("SELECT id FROM users WHERE note =")
-    assert "<unparseable-sql>" not in attrs["db.statement"]
-    assert "truncated" in attrs["db.statement.full"]
-    assert "private" not in str(dict(attrs))
+    assert spans[0].name == "db.query"
+    assert attrs["normalized.operation"] == "db.query"
+    assert attrs["db.operation"] == "SELECT"
+    assert len(attrs["db.query.text"]) == 4096
+    assert attrs["db.query.text"] == sql[:4096]
+    assert "db.statement" not in attrs
+
+
+def test_cursor_debug_wrapper_creates_single_span():
+    """Verify Django CursorDebugWrapper produces one span with bounded db.query.text."""
+    from django.db.backends.utils import CursorDebugWrapper
+
+    exporter = InMemorySpanExporter()
+    tp_trace.init(project_name="postgres-debug-svc", exporter=exporter, export_batch=False)
+
+    raw_cursor = MockRawCursor(rowcount=2)
+    class _StubOps:
+        def last_executed_query(self, cursor, sql, params):
+            return sql
+
+    mock_db = MockDatabaseConnection(alias="default")
+    mock_db.queries_log = []
+    mock_db.force_debug_cursor = True
+    mock_db.ops = _StubOps()
+    wrapper = CursorDebugWrapper(raw_cursor, mock_db)
+
+    wrapper.execute("SELECT id FROM debug_table WHERE flag = 1")
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "db.query"
+    assert spans[0].attributes["db.query.text"] == "SELECT id FROM debug_table WHERE flag = 1"
+    assert spans[0].attributes["normalized.operation"] == "db.query"
+
+
+def test_async_concurrent_db_wrapper_isolation():
+    """Verify concurrent asyncio tasks sharing one DB connection produce isolated spans."""
+    import asyncio
+    from tp_trace.integrations.postgres.cursor import tp_trace_django_db_execute_wrapper
+
+    exporter = InMemorySpanExporter()
+    tp_trace.init(project_name="postgres-async-svc", exporter=exporter, export_batch=False)
+
+    shared_conn = MockDatabaseConnection(alias="default")
+    shared_cursor = MockRawCursor(rowcount=1)
+
+    async def run_query(idx: int):
+        def _exec(sql, params, many, context):
+            return idx
+
+        return await asyncio.to_thread(
+            tp_trace_django_db_execute_wrapper,
+            _exec,
+            f"SELECT * FROM async_items WHERE id = {idx}",
+            None,
+            False,
+            {"connection": shared_conn, "cursor": shared_cursor},
+        )
+
+    async def run_all():
+        return await asyncio.gather(*(run_query(i) for i in range(6)))
+
+    results = asyncio.run(run_all())
+    assert results == [0, 1, 2, 3, 4, 5]
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 6
+    queries = {s.attributes["db.query.text"] for s in spans}
+    assert queries == {f"SELECT * FROM async_items WHERE id = {i}" for i in range(6)}

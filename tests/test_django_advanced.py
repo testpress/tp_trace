@@ -965,7 +965,7 @@ def test_route_enriching_span_processor_on_end_normalizes_readable_span():
     assert len(spans) == 1
     finished = spans[0]
     assert finished.attributes.get("normalized.service") == "postgres"
-    assert finished.attributes.get("normalized.operation") == "SELECT * FROM auth_user"
+    assert finished.attributes.get("normalized.operation") == "db.query"
 
 
 def test_institute_subdomain_propagated_to_child_spans():

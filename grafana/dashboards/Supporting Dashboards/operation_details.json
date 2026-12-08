@@ -1140,7 +1140,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^(Command \\/ Statement|span.db.statement|db.statement)$/"
+              "options": "/^(Command \\/ Statement|span.db.query.text|db.query.text|span.db.statement|db.statement)$/"
             },
             "properties": [
               {
@@ -1194,7 +1194,7 @@
             "uid": "${DS_TEMPO}"
           },
           "limit": 100,
-          "query": "{ resource.project_name =~ \"${project:regex}\" && resource.cluster_name =~ \"${cluster:regex}\" && (resource.service.name = ${service:doublequote} || span.normalized.service = ${service:doublequote}) && (name = ${operation:doublequote} || span.normalized.operation = ${operation:doublequote}) } | select(span.http.status_code, span.url.full, span.url.query, span.db.statement)",
+          "query": "{ resource.project_name =~ \"${project:regex}\" && resource.cluster_name =~ \"${cluster:regex}\" && (resource.service.name = ${service:doublequote} || span.normalized.service = ${service:doublequote}) && (name = ${operation:doublequote} || span.normalized.operation = ${operation:doublequote}) } | select(span.http.status_code, span.url.full, span.url.query, span.db.query.text)",
           "queryType": "traceql",
           "refId": "A",
           "tableType": "spans"
@@ -1254,6 +1254,8 @@
               "span.url.query": 5,
               "url.query": 5,
               "Query Params": 5,
+              "span.db.query.text": 6,
+              "db.query.text": 6,
               "span.db.statement": 6,
               "db.statement": 6,
               "Command / Statement": 6
@@ -1273,6 +1275,8 @@
               "url.full": "Full URL",
               "span.url.query": "Query Params",
               "url.query": "Query Params",
+              "span.db.query.text": "Command / Statement",
+              "db.query.text": "Command / Statement",
               "span.db.statement": "Command / Statement",
               "db.statement": "Command / Statement"
             }

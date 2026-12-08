@@ -66,7 +66,7 @@ This single initialization instruments Django web requests and automatically cov
 
 The SDK automatically detects and instruments installed libraries during `init()`:
 - **Django**: View dispatch, middleware, and route templates.
-- **PostgreSQL**: Django database queries with either psycopg2 or psycopg3, and direct psycopg2 calls. SQL query literals are sanitized.
+- **PostgreSQL**: Django database queries with either psycopg2 or psycopg3, and direct psycopg2 calls. The SDK emits bounded `db.query.text` and relies on the OpenTelemetry Collector (`redaction/sql`) to sanitize query literals and scrub PostgreSQL error details.
 - **Redis**: Cache lookups and command execution times.
 - **HTTP Client (`requests`)**: Outbound HTTP calls with W3C trace header injection.
 - **Celery**: Task dispatch headers and worker execution tracing.
