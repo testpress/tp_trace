@@ -12,12 +12,12 @@ from opentelemetry.context import (
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
 from tp_trace.safety import UNTRACED, attempt, safe_set_attribute
-from tp_trace.sanitize import _normalize_sanitized_sql, sanitize_sql
 from tp_trace.tracing import reentrant_guard, suppress_instrumentation, traced_span
 
 logger = logging.getLogger("tp_trace.integrations.postgres")
 
 _SUPPRESS_KEY = _SUPPRESS_INSTRUMENTATION_KEY
+_MAX_QUERY_TEXT_LENGTH = 4096
 
 
 _KNOWN_SQL_OPS = (
@@ -40,11 +40,29 @@ _KNOWN_SQL_OPS = (
 _TABLE_RE = re.compile(r'\b(?:FROM|INTO|UPDATE|TABLE)\s+["`]?([a-zA-Z0-9_]+)["`]?', re.IGNORECASE)
 
 
+def _coerce_sql_text(sql: Any) -> str:
+    if sql is None:
+        return ""
+    if isinstance(sql, (bytes, bytearray)):
+        return bytes(sql).decode("utf-8", errors="replace")
+    if isinstance(sql, str):
+        return sql
+    return str(sql)
+
+
+def _bound_query_text(sql: Any, max_length: int = _MAX_QUERY_TEXT_LENGTH) -> str:
+    text = _coerce_sql_text(sql)
+    if len(text) <= max_length:
+        return text
+    return text[:max_length]
+
+
 def extract_operation(sql: Optional[str]) -> str:
     """Extract SQL operation keyword (e.g. SELECT, INSERT) from statement."""
     if not sql:
         return "QUERY"
-    words = str(sql).strip().split()
+    prefix = _coerce_sql_text(sql).lstrip()[:32]
+    words = prefix.split(None, 1)
     if words:
         op = words[0].upper()
         if op in _KNOWN_SQL_OPS:
@@ -56,7 +74,7 @@ def extract_query_summary(sql: Optional[str]) -> str:
     """Extract a concise query summary (e.g. 'SELECT api_product', 'UPDATE api_product')."""
     if not sql:
         return "QUERY"
-    cleaned = str(sql).strip()
+    cleaned = _coerce_sql_text(sql).strip()
     op = extract_operation(cleaned)
     match = _TABLE_RE.search(cleaned)
     if match:
@@ -136,23 +154,22 @@ def _build_db_span_context(
     instance_or_conn: Any,
 ) -> Tuple[str, Dict[str, Any]]:
     """Construct span name and attributes for a database query."""
-    sanitized_sql = sanitize_sql(sql)
-    # Redact once, then derive the 256-char spanmetrics fingerprint without rescanning raw SQL.
-    metric_sql = _normalize_sanitized_sql(sanitized_sql)
-    op = extract_operation(sanitized_sql)
-    db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role, peer_service = _extract_django_db_meta(
+    # Bound raw SQL here; Collector redaction sanitizes literals off the request path.
+    query_text = _bound_query_text(sql)
+    op = extract_operation(query_text)
+    db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role, _peer_service = _extract_django_db_meta(
         instance_or_conn
     )
-    summary = extract_query_summary(sanitized_sql)
     is_pgbouncer = is_pgbouncer_connection(db_host, db_port)
 
     resolved_port = db_port
     if is_pgbouncer and (not db_port or str(db_port) == "0"):
         resolved_port = 6432
 
+    vendor = db_vendor if db_vendor else "postgresql"
     span_attrs: Dict[str, Any] = {
-        "db.system": db_vendor if db_vendor else "postgresql",
-        "db.system.name": db_vendor if db_vendor else "postgresql",
+        "db.system": vendor,
+        "db.system.name": vendor,
         "db.name": str(db_name),
         "db.namespace": str(db_name),
         "db.instance": str(db_alias),
@@ -161,25 +178,19 @@ def _build_db_span_context(
         "net.peer.port": resolved_port,
         "server.address": str(db_host),
         "server.port": resolved_port,
-        "db.statement": metric_sql,
-        "db.statement.fingerprint": metric_sql,
-        "db.statement.full": sanitized_sql,
-        "db.query.text": sanitized_sql,
-        "db.query.summary": summary,
+        "db.query.text": query_text,
         "db.operation": op,
         "db.operation.name": op,
         "db.role": db_role,
-        "resource.name": metric_sql,
         "normalized.service": "postgres",
-        "normalized.operation": metric_sql or "postgres.query",
+        "normalized.operation": "db.query",
     }
     if is_pgbouncer:
         span_attrs["db.connection.pool"] = "pgbouncer"
     if db_user:
         span_attrs["db.user"] = str(db_user)
-    span_name = f"🟢 {metric_sql}" if metric_sql else "🟢 postgres.query"
 
-    return span_name, span_attrs
+    return "db.query", span_attrs
 
 
 def _emit_db_span(span_name: str, span_attrs: dict, execute_fn: Callable, cursor_obj: Any) -> Any:

@@ -24,7 +24,7 @@ def test_malformed_url_never_returns_userinfo(mode):
         ("SELECT 'Price: $tag$abc'", "SELECT ?"),
         (r"SELECT E'John\'s notes', 'private'", "SELECT E?, ?"),
         ("SELECT $tag$it's /* private */$tag$, 'secret'", "SELECT ?, ?"),
-        ("SELECT \"odd'column\", 'private'", 'SELECT "odd\'column", ?'),
+        ('SELECT "odd\'column", \'private\'', 'SELECT "odd\'column", ?'),
         ("SELECT 'it''s private', 'secret'", "SELECT ?, ?"),
     ],
 )
@@ -89,8 +89,8 @@ def test_cache_set_many_records_keys_without_values(redis_backend, keyword, mask
 
 
 @pytest.mark.parametrize("columns", [100, 200])
-def test_wide_django_select_keeps_bounded_redacted_fingerprint(columns):
-    """A length limit inside a quoted identifier must not look like invalid SQL."""
+def test_wide_django_select_keeps_bounded_query_text_and_metric_helper(columns):
+    """SDK cursor path emits bounded db.query.text without copying SQL to metric labels."""
     from tp_trace.integrations.postgres.cursor import _build_db_span_context
 
     fields = ", ".join('"users_user"."profile_field_{}"'.format(i) for i in range(columns))
@@ -98,13 +98,17 @@ def test_wide_django_select_keeps_bounded_redacted_fingerprint(columns):
     fingerprint = normalize_sql_for_metric(query)
     assert fingerprint.startswith('SELECT "users_user".')
     assert len(fingerprint) <= 256
-    _, attrs = _build_db_span_context(query, None)
-    assert attrs["db.statement"] == fingerprint
-    assert attrs["normalized.operation"] == fingerprint
-    assert attrs["db.query.summary"] != "<unparseable-sql>"
-    for value in [fingerprint, attrs["db.statement.full"]]:
-        assert "private@example.test" not in value
-        assert "= 42" not in value
+    assert "private@example.test" not in fingerprint
+    assert "= 42" not in fingerprint
+
+    span_name, attrs = _build_db_span_context(query, None)
+    assert span_name == "db.query"
+    assert attrs["normalized.operation"] == "db.query"
+    assert attrs["db.operation"] == "SELECT"
+    assert len(attrs["db.query.text"]) <= 4096
+    assert attrs["db.query.text"].startswith('SELECT "users_user".')
+    for legacy_key in ("db.statement", "db.statement.fingerprint", "db.statement.full", "db.query.summary", "resource.name"):
+        assert legacy_key not in attrs
 
 
 @pytest.mark.parametrize(
@@ -138,23 +142,22 @@ def test_postgresql_unicode_literals_are_redacted_without_fallback(query, expect
     assert normalize_sql_for_metric(query) == expected
 
 
-def test_db_context_redacts_raw_sql_once_with_bounded_scan(monkeypatch):
+def test_db_context_skips_sdk_sql_sanitization_and_bounds_query_text(monkeypatch):
     import tp_trace.sanitize as sanitization
     from tp_trace.integrations.postgres.cursor import _build_db_span_context
 
-    original = sanitization._redact_sql_literals
-    scans = []
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("SDK DB path must not sanitize SQL on the request path")
 
-    def track_scan(sql, **kwargs):
-        scans.append(len(sql))
-        return original(sql, **kwargs)
+    monkeypatch.setattr(sanitization, "_redact_sql_literals", fail_if_called)
+    monkeypatch.setattr(sanitization, "sanitize_sql", fail_if_called)
+    monkeypatch.setattr(sanitization, "normalize_sql_for_metric", fail_if_called)
 
-    monkeypatch.setattr(sanitization, "_redact_sql_literals", track_scan)
     query = "SELECT " + ", ".join('"users_user"."field_%d"' % i for i in range(1500))
     query += " FROM users WHERE email = 'private@example.test'"
-    _, attrs = _build_db_span_context(query, None)
-    assert len(scans) == 1
-    assert scans[0] <= 16384
-    assert attrs["db.statement"].startswith("SELECT ")
-    assert "private@example.test" not in str(attrs)
-    assert len(attrs["db.statement"]) <= 256
+    span_name, attrs = _build_db_span_context(query, None)
+    assert span_name == "db.query"
+    assert attrs["normalized.operation"] == "db.query"
+    assert len(attrs["db.query.text"]) == 4096
+    assert attrs["db.query.text"].startswith("SELECT ")
+    assert "db.statement" not in attrs
