@@ -994,6 +994,144 @@ def test_batch_export_settings_are_bounded_and_configurable(monkeypatch, queue, 
     assert (options["max_queue_size"], options["max_export_batch_size"], options["schedule_delay_millis"]) == expected
 
 
+def _get_batch_processor_settings(provider):
+    from tp_trace.exporter import AllSpansBatchSpanProcessor
+
+    processors = getattr(provider._active_span_processor, "_span_processors", ())
+    batch_procs = [p for p in processors if isinstance(p, AllSpansBatchSpanProcessor)]
+    assert len(batch_procs) == 1
+    proc = batch_procs[0]
+    if hasattr(proc, "_batch_processor"):
+        bp = proc._batch_processor
+        return bp._schedule_delay_millis, bp._max_export_batch_size, bp._max_queue_size
+    return proc.schedule_delay_millis, proc.max_export_batch_size, proc.max_queue_size
+
+
+def test_init_bsp_explicit_kwargs_override_env_and_preserve_os_environ(monkeypatch):
+    """Explicit bsp_* kwargs override OTEL_BSP_* env vars without modifying os.environ."""
+    import os
+
+    monkeypatch.delenv("OTEL_BSP_MAX_QUEUE_SIZE", raising=False)
+    monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", "250")
+    monkeypatch.setenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "64")
+
+    exporter = InMemorySpanExporter()
+    provider = tp_trace.init(
+        project_name="my-app",
+        exporter=exporter,
+        auto_patch=False,
+        metrics_enabled=False,
+        bsp_schedule_delay_ms=5000,
+        bsp_max_export_batch_size=1024,
+    )
+
+    assert _get_batch_processor_settings(provider) == (5000, 1024, 2048)
+    assert os.environ["OTEL_BSP_SCHEDULE_DELAY"] == "250"
+    assert os.environ["OTEL_BSP_MAX_EXPORT_BATCH_SIZE"] == "64"
+    assert "bsp_schedule_delay_ms" not in tp_trace.get_config().tags
+    assert "bsp_max_export_batch_size" not in tp_trace.get_config().tags
+    assert "bsp_schedule_delay_ms" not in provider.resource.attributes
+    assert "bsp_max_export_batch_size" not in provider.resource.attributes
+
+    tracer = provider.get_tracer("bsp.explicit.test")
+    with tracer.start_as_current_span("explicit-bsp-span"):
+        pass
+    assert provider.force_flush()
+    assert [s.name for s in exporter.get_finished_spans()] == ["explicit-bsp-span"]
+
+
+@pytest.mark.parametrize(
+    "kwargs,expected",
+    [
+        ({}, (2500, 512, 2048)),
+        ({"bsp_schedule_delay_ms": None, "bsp_max_export_batch_size": None}, (2500, 512, 2048)),
+        ({"bsp_schedule_delay_ms": 4000}, (4000, 512, 2048)),
+        ({"bsp_max_export_batch_size": 768}, (2500, 768, 2048)),
+    ],
+)
+def test_init_bsp_omitted_or_none_honors_env_vars(monkeypatch, kwargs, expected):
+    """Omitted or None bsp_* kwargs honor OTEL_BSP_* environment variables."""
+    monkeypatch.delenv("OTEL_BSP_MAX_QUEUE_SIZE", raising=False)
+    monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", "2500")
+    monkeypatch.setenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "512")
+
+    provider = tp_trace.init(
+        project_name="my-app",
+        exporter=InMemorySpanExporter(),
+        auto_patch=False,
+        metrics_enabled=False,
+        **kwargs,
+    )
+
+    assert _get_batch_processor_settings(provider) == expected
+
+
+def test_init_bsp_omitted_or_none_preserves_defaults_without_env(monkeypatch):
+    """When env vars are unset and bsp_* kwargs are omitted or None, existing defaults apply."""
+    for name in ("OTEL_BSP_MAX_QUEUE_SIZE", "OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "OTEL_BSP_SCHEDULE_DELAY"):
+        monkeypatch.delenv(name, raising=False)
+
+    provider = tp_trace.init(
+        project_name="my-app",
+        exporter=InMemorySpanExporter(),
+        auto_patch=False,
+        metrics_enabled=False,
+        bsp_schedule_delay_ms=None,
+        bsp_max_export_batch_size=None,
+    )
+
+    assert _get_batch_processor_settings(provider) == (1000, 256, 2048)
+
+
+def test_init_bsp_kwargs_keep_sync_export_unchanged():
+    """Synchronous export (export_batch=False) remains unchanged when bsp_* kwargs are passed."""
+    from tp_trace.exporter import AllSpansBatchSpanProcessor, AllSpansSimpleSpanProcessor
+
+    exporter = InMemorySpanExporter()
+    provider = tp_trace.init(
+        project_name="sync-app",
+        exporter=exporter,
+        export_batch=False,
+        bsp_schedule_delay_ms=5000,
+        bsp_max_export_batch_size=1024,
+        auto_patch=False,
+        metrics_enabled=False,
+    )
+
+    processors = getattr(provider._active_span_processor, "_span_processors", ())
+    assert any(isinstance(p, AllSpansSimpleSpanProcessor) for p in processors)
+    assert not any(isinstance(p, AllSpansBatchSpanProcessor) for p in processors)
+
+    tracer = provider.get_tracer("bsp.sync.test")
+    with tracer.start_as_current_span("sync-span"):
+        pass
+
+    assert [s.name for s in exporter.get_finished_spans()] == ["sync-span"]
+
+
+def test_batch_export_options_explicit_overrides_and_bounds(monkeypatch):
+    """batch_export_options honors explicit overrides while bounding batch size to queue size."""
+    from tp_trace.exporter import batch_export_options
+
+    monkeypatch.setenv("OTEL_BSP_MAX_QUEUE_SIZE", "512")
+    monkeypatch.setenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "128")
+    monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", "200")
+
+    opts = batch_export_options(schedule_delay_millis=5000, max_export_batch_size=1024)
+    assert opts == {
+        "max_queue_size": 512,
+        "max_export_batch_size": 512,
+        "schedule_delay_millis": 5000,
+    }
+
+    invalid_opts = batch_export_options(schedule_delay_millis=0, max_export_batch_size=-1)
+    assert invalid_opts == {
+        "max_queue_size": 512,
+        "max_export_batch_size": 256,
+        "schedule_delay_millis": 1000,
+    }
+
+
 def test_legacy_missing_fork_hook_restarts_worker_without_losing_new_spans():
     """Exercise the real deque SDK after its worker has stopped, as after fork."""
     from opentelemetry.sdk.trace import ReadableSpan

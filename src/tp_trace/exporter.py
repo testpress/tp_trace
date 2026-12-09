@@ -92,20 +92,32 @@ class SafeSpanExporter(SpanExporter):
             return False
 
 
-def batch_export_options() -> Dict[str, int]:
+def batch_export_options(
+    schedule_delay_millis: Optional[int] = None,
+    max_export_batch_size: Optional[int] = None,
+) -> Dict[str, int]:
     """Keep bounded defaults while honoring standard OTel queue tuning knobs."""
+    overrides: Dict[str, Optional[int]] = {
+        "max_export_batch_size": max_export_batch_size,
+        "schedule_delay_millis": schedule_delay_millis,
+    }
     options = {}
     for key, env, default in (
         ("max_queue_size", "OTEL_BSP_MAX_QUEUE_SIZE", 2048),
         ("max_export_batch_size", "OTEL_BSP_MAX_EXPORT_BATCH_SIZE", 256),
         ("schedule_delay_millis", "OTEL_BSP_SCHEDULE_DELAY", 1000),
     ):
+        override = overrides.get(key)
+        raw_value: Any = override if override is not None else os.environ.get(env, default)
         try:
-            value = int(os.environ.get(env, default))
+            if isinstance(raw_value, bool):
+                raise ValueError("must be positive")
+            value = int(raw_value)
             if value <= 0:
                 raise ValueError("must be positive")
         except (TypeError, ValueError):
-            logger.warning("tp_trace: Invalid %s; using %s", env, default)
+            source = key if override is not None else env
+            logger.warning("tp_trace: Invalid %s; using %s", source, default)
             value = default
         options[key] = value
     options["max_export_batch_size"] = min(options["max_export_batch_size"], options["max_queue_size"])

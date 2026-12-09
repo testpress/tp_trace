@@ -59,6 +59,8 @@ tp_trace.init(
 - `extract_trace_context`: Set to `False` so your Django app acts as the start (root) of its own traces instead of adopting trace IDs sent by outside callers.
   - **Why set to `False`?** External callers (browsers, mobile apps, third parties) often send `traceparent` headers with arbitrary IDs or sampling flags. Setting this to `False` ensures your backend enforces its own sampling rules, prevents missing or orphan spans in Grafana/Tempo, and starts a fresh trace for each incoming request.
   - **Does this break Celery?** No. Internal context propagation is preserved, so Celery background tasks dispatched by a web request still link to that request's trace.
+- `bsp_schedule_delay_ms`: Optional delay in milliseconds between batch span exports when `export_batch=True` (maps to `OTEL_BSP_SCHEDULE_DELAY`). Overrides `OTEL_BSP_SCHEDULE_DELAY` when provided; when omitted or `None`, honors `OTEL_BSP_SCHEDULE_DELAY` (default `1000`).
+- `bsp_max_export_batch_size`: Optional maximum number of spans per batch export when `export_batch=True` (maps to `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`). Overrides `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` when provided; when omitted or `None`, honors `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` (default `256`, bounded by `OTEL_BSP_MAX_QUEUE_SIZE`).
 
 This single initialization instruments Django web requests and automatically covers Celery workers that import Django settings.
 
