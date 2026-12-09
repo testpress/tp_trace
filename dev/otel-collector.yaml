@@ -287,53 +287,12 @@ processors:
     trace_conditions:
       - 'span.kind == SPAN_KIND_INTERNAL'
 
-  # Trace decisions require spans to reach the same Collector instance.
-  tail_sampling:
-    decision_wait: ${env:OTEL_COLLECTOR_TAIL_SAMPLING_DECISION_WAIT:-3s}
-    num_traces: ${env:OTEL_COLLECTOR_TAIL_SAMPLING_NUM_TRACES:-5000}
-    expected_new_traces_per_sec: ${env:OTEL_COLLECTOR_TAIL_SAMPLING_EXPECTED_NEW_TRACES_PER_SEC:-1000}
-    decision_cache:
-      sampled_cache_size: ${env:OTEL_COLLECTOR_TAIL_SAMPLING_SAMPLED_CACHE_SIZE:-10000}
-      non_sampled_cache_size: ${env:OTEL_COLLECTOR_TAIL_SAMPLING_NON_SAMPLED_CACHE_SIZE:-25000}
-    policies:
-      # Additional error evidence: 50% of traces.
-      - name: errors
-        type: and
-        and:
-          and_sub_policy:
-            - name: has_error
-              type: status_code
-              status_code:
-                status_codes:
-                  - ERROR
-            - name: error_probabilistic
-              type: probabilistic
-              probabilistic:
-                sampling_percentage: 50.0
-
-      # Baseline retention uses the explicit tp_trace SDK decision.
-      - name: sampled_by_attribute
-        type: ottl_condition
-        ottl_condition:
-          error_mode: ignore
-          span:
-            - 'span.attributes["tp_trace.sampled"] == true'
-
-      # Additional repeated-query evidence: 1% of traces.
-      - name: repeated_query_evidence
-        type: and
-        and:
-          and_sub_policy:
-            - name: has_repeated_query
-              type: ottl_condition
-              ottl_condition:
-                error_mode: ignore
-                span:
-                  - 'span.attributes["repeated_query.detected"] == true'
-            - name: repeated_query_probabilistic
-              type: probabilistic
-              probabilistic:
-                sampling_percentage: 1.0
+  # Retain only spans selected by SDK head-based sampling (tp_trace.sampled == true).
+  # Wire sampled flags alone do not retain a span.
+  filter/drop_unsampled:
+    error_mode: ignore
+    trace_conditions:
+      - 'span.attributes["tp_trace.sampled"] == nil or not IsBool(span.attributes["tp_trace.sampled"]) or span.attributes["tp_trace.sampled"] != true'
 
   # Route normalization for spanmetrics
   transform/spanmetrics_route:
@@ -427,7 +386,7 @@ service:
         - otlp
       processors:
         - memory_limiter
-        - tail_sampling
+        - filter/drop_unsampled
         - transform/sql_add_probe
         - redaction/sql
         - transform/sql_check_probe

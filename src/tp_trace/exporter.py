@@ -17,6 +17,7 @@ from opentelemetry.sdk.trace.export import (
     SpanExporter,
     SpanExportResult,
 )
+from opentelemetry.trace import SpanKind
 
 try:
     from opentelemetry.sdk.trace.export import _BSP_RESET_ONCE  # type: ignore[attr-defined]
@@ -38,6 +39,18 @@ def _ensure_normalized_attributes(span: Any) -> None:
         normalize_span_attributes(span)
     except Exception:
         pass
+
+
+def _is_unsampled_internal_span(span: ReadableSpan) -> bool:
+    """Return True for SpanKind.INTERNAL spans in metrics-only (RECORD_ONLY) traces."""
+    try:
+        if span.kind != SpanKind.INTERNAL:
+            return False
+
+        ctx = span.get_span_context()
+        return ctx is not None and not bool(ctx.trace_flags.sampled)
+    except Exception:
+        return False
 
 
 class SafeSpanExporter(SpanExporter):
@@ -125,13 +138,14 @@ def batch_export_options(
 
 
 class AllSpansBatchSpanProcessor(BatchSpanProcessor):
-    """BatchSpanProcessor that emits all ended spans to the batch exporter.
+    """BatchSpanProcessor that emits sampled spans and non-INTERNAL RECORD_ONLY spans.
 
     Standard BatchSpanProcessor drops spans where not (span.context and span.context.trace_flags.sampled).
     To support sampling-independent RED metrics in the OpenTelemetry Collector via spanmetrics,
-    this processor forwards both sampled spans and RECORD_ONLY unsampled spans.
-    The Collector aggregates 100% of finished spans into golden signals and statelessly drops
-    unsampled spans before exporting traces to Tempo.
+    this processor forwards sampled spans and non-INTERNAL RECORD_ONLY unsampled spans.
+    Unsampled SpanKind.INTERNAL spans are skipped before entering the export queue because
+    spanmetrics drops internal spans anyway. The Collector aggregates exported spans into golden
+    signals and statelessly drops unsampled spans before exporting traces to Tempo.
     """
 
     def _warn_queue_failure(self, reason: Any) -> None:
@@ -165,6 +179,8 @@ class AllSpansBatchSpanProcessor(BatchSpanProcessor):
         # escape span.end() into application code.
         try:
             if getattr(self, "done", False):
+                return
+            if _is_unsampled_internal_span(span):
                 return
             if hasattr(self, "_batch_processor"):
                 self._batch_processor.emit(span)
@@ -200,10 +216,12 @@ class AllSpansBatchSpanProcessor(BatchSpanProcessor):
 
 
 class AllSpansSimpleSpanProcessor(SimpleSpanProcessor):
-    """SimpleSpanProcessor that exports all ended spans synchronously."""
+    """SimpleSpanProcessor that exports sampled spans and non-INTERNAL RECORD_ONLY spans synchronously."""
 
     def on_end(self, span: ReadableSpan) -> None:
         if getattr(self, "_shutdown", False):
+            return
+        if _is_unsampled_internal_span(span):
             return
         token = attach(set_value(_SUPPRESS_INSTRUMENTATION_KEY, True))
         try:

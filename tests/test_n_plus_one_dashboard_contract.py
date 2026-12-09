@@ -188,7 +188,7 @@ def test_collector_spanmetrics_pipeline_and_filters():
         assert f'span.attributes["{key}"] != nil' in route_condition
     assert '(scope.name == "tp_trace.postgres" and span.name == "db.query")' in route_condition
     assert pipelines["traces"]["processors"] == [
-        "memory_limiter", "tail_sampling",
+        "memory_limiter", "filter/drop_unsampled",
         "transform/sql_add_probe", "redaction/sql", "transform/sql_check_probe",
         "resource/drop_ephemeral", "batch",
     ]
@@ -199,13 +199,12 @@ def test_collector_spanmetrics_pipeline_and_filters():
     details = _load("Supporting Dashboards/operation_details.json")
     panel_301 = next(p for p in details["panels"] if p["id"] == 301)
     assert "select(span.http.status_code, span.url.full, span.url.query, span.db.query.text)" in panel_301["targets"][0]["query"]
-    assert "tail_sampling" not in metrics["processors"]
-    assert "tail_sampling" in pipelines["traces"]["processors"]
-    policy_names = [p["name"] for p in cfg["processors"]["tail_sampling"]["policies"]]
-    assert "errors" in policy_names
-    assert "sampled_by_attribute" in policy_names
-    assert "sampled_by_wire_flags" not in policy_names
-    assert "repeated_query_evidence" in policy_names
+    assert "tail_sampling" not in cfg["processors"]
+    assert "filter/drop_unsampled" not in metrics["processors"]
+    assert "filter/drop_unsampled" in pipelines["traces"]["processors"]
+    assert cfg["processors"]["filter/drop_unsampled"]["trace_conditions"] == [
+        'span.attributes["tp_trace.sampled"] == nil or not IsBool(span.attributes["tp_trace.sampled"]) or span.attributes["tp_trace.sampled"] != true',
+    ]
     assert pipelines["traces"]["exporters"] == ["otlp/tempo"]
     assert "spanmetrics" in pipelines["metrics"]["receivers"]
     connector = cfg["connectors"]["spanmetrics"]

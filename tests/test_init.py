@@ -803,9 +803,10 @@ def test_init_configures_composite_propagator():
 
 
 def test_all_spans_batch_span_processor_exports_unsampled_spans():
-    """Verify AllSpansBatchSpanProcessor exports unsampled RECORD_ONLY spans on batch flush."""
+    """Verify AllSpansBatchSpanProcessor exports unsampled non-INTERNAL RECORD_ONLY spans on batch flush."""
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.trace import SpanKind
     from tp_trace.exporter import AllSpansBatchSpanProcessor
     from tp_trace.sampler import TpTraceRuleBasedSampler
 
@@ -819,7 +820,7 @@ def test_all_spans_batch_span_processor_exports_unsampled_spans():
     provider.add_span_processor(processor)
 
     tracer = provider.get_tracer("batch.unsampled.test")
-    with tracer.start_as_current_span("unsampled_batch_operation") as span:
+    with tracer.start_as_current_span("unsampled_batch_operation", kind=SpanKind.SERVER) as span:
         span.set_attribute("http.method", "GET")
         span.set_attribute("http.route", "/api/test/")
 
@@ -842,7 +843,7 @@ def test_all_spans_batch_span_processor_older_otel_queue_fallback():
     import queue
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from opentelemetry.sdk.trace import ReadableSpan, SpanContext
-    from opentelemetry.trace import TraceFlags
+    from opentelemetry.trace import SpanKind, TraceFlags
     from tp_trace.exporter import AllSpansBatchSpanProcessor
 
     memory_exporter = InMemorySpanExporter()
@@ -861,6 +862,7 @@ def test_all_spans_batch_span_processor_older_otel_queue_fallback():
 
     span = ReadableSpan(
         name="older_otel_deque_span",
+        kind=SpanKind.SERVER,
         context=SpanContext(trace_id=1, span_id=1, is_remote=False, trace_flags=TraceFlags(0)),
     )
     processor.on_end(span)
@@ -868,12 +870,24 @@ def test_all_spans_batch_span_processor_older_otel_queue_fallback():
     assert len(mock_deque) == 1
     assert mock_deque[0].name == "older_otel_deque_span"
 
+    internal_unsampled = ReadableSpan(
+        name="older_otel_internal_unsampled",
+        kind=SpanKind.INTERNAL,
+        context=SpanContext(trace_id=1, span_id=3, is_remote=False, trace_flags=TraceFlags(0)),
+    )
+    processor.on_end(internal_unsampled)
+    assert len(mock_deque) == 1
+
     # Test queue.Queue fallback
     mock_queue: queue.Queue = queue.Queue(maxsize=10)
     processor.queue = mock_queue
 
+    processor.on_end(internal_unsampled)
+    assert mock_queue.empty()
+
     span2 = ReadableSpan(
         name="older_otel_queue_span",
+        kind=SpanKind.CLIENT,
         context=SpanContext(trace_id=2, span_id=2, is_remote=False, trace_flags=TraceFlags(0)),
     )
     processor.on_end(span2)
@@ -890,7 +904,6 @@ def test_all_spans_batch_span_processor_older_otel_queue_fallback():
     full_queue.put_nowait(span2)
     processor.queue = full_queue
     processor.on_end(span2)
-
 
 
 @pytest.mark.parametrize("modern", [False, True])
@@ -932,8 +945,9 @@ def test_legacy_batch_queue_notifies_worker_and_handles_fork(monkeypatch):
     monkeypatch.setattr(exporter, "_BSP_RESET_ONCE", None)
     # Use a real unsampled span, including the fork-reset and worker wakeup path.
     from opentelemetry.sdk.trace import ReadableSpan
-    from opentelemetry.trace import SpanContext, TraceFlags
-    span = ReadableSpan("legacy", context=SpanContext(1, 1, False, TraceFlags(0)))
+    from opentelemetry.trace import SpanContext, SpanKind, TraceFlags
+
+    span = ReadableSpan("legacy", kind=SpanKind.SERVER, context=SpanContext(1, 1, False, TraceFlags(0)))
     processor.on_end(span)
     assert resets == [True]
     assert processor.queue[0] is span
@@ -942,10 +956,12 @@ def test_legacy_batch_queue_notifies_worker_and_handles_fork(monkeypatch):
     processor.on_end(span)
     assert len(processor.queue) == 1
 
+
 @pytest.mark.parametrize("sample_rate", [0.0, 0.5, 1.0])
 def test_sampling_decision_survives_real_otlp_encoding(sample_rate):
     """Collector retention must not depend on exporter support for OTLP flags."""
     from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+    from opentelemetry.trace import SpanKind
 
     exporter = InMemorySpanExporter()
     provider = tp_trace.init(
@@ -959,7 +975,7 @@ def test_sampling_decision_survives_real_otlp_encoding(sample_rate):
     tracer = provider.get_tracer("retention-contract")
     decisions = {}
     for i in range(100):
-        with tracer.start_as_current_span("request-{}".format(i)) as span:
+        with tracer.start_as_current_span("request-{}".format(i), kind=SpanKind.SERVER) as span:
             decisions[span.name] = span.get_span_context().trace_flags.sampled
     assert provider.force_flush()
     encoded = encode_spans(exporter.get_finished_spans())
@@ -1136,7 +1152,7 @@ def test_legacy_missing_fork_hook_restarts_worker_without_losing_new_spans():
     """Exercise the real deque SDK after its worker has stopped, as after fork."""
     from opentelemetry.sdk.trace import ReadableSpan
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-    from opentelemetry.trace import SpanContext, TraceFlags
+    from opentelemetry.trace import SpanContext, SpanKind, TraceFlags
     from tp_trace.exporter import AllSpansBatchSpanProcessor
 
     exporter = InMemorySpanExporter()
@@ -1149,10 +1165,190 @@ def test_legacy_missing_fork_hook_restarts_worker_without_losing_new_spans():
     processor.done = False
     processor._pid = -1
     processor._at_fork_reinit = None
-    span = ReadableSpan("child-unsampled", context=SpanContext(1, 1, False, TraceFlags(0)))
+    span = ReadableSpan("child-unsampled", kind=SpanKind.CLIENT, context=SpanContext(1, 1, False, TraceFlags(0)))
     try:
         processor.on_end(span)
         assert processor.force_flush(timeout_millis=1000)
         assert [s.name for s in exporter.get_finished_spans()] == ["child-unsampled"]
     finally:
         processor.shutdown()
+
+
+@pytest.mark.parametrize("export_batch", [True, False])
+def test_unsampled_internal_span_omitted_before_queue_or_sync_export(export_batch):
+    """Unsampled SpanKind.INTERNAL spans are filtered on end before queueing or sync export."""
+    from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+    from opentelemetry.trace import SpanKind
+
+    class SpyExporter(SpanExporter):
+        def __init__(self):
+            self.exported = []
+            self.export_calls = 0
+
+        def export(self, spans):
+            self.export_calls += 1
+            self.exported.extend(spans)
+            return SpanExportResult.SUCCESS
+
+        def shutdown(self):
+            pass
+
+    spy = SpyExporter()
+    provider = tp_trace.init(
+        project_name="internal-filter-omit",
+        sample_rate=0.0,
+        exporter=spy,
+        export_batch=export_batch,
+        auto_patch=False,
+        metrics_enabled=False,
+    )
+
+    batch_emit_calls = []
+    if export_batch:
+        import collections
+        from contextlib import nullcontext
+        from tp_trace.exporter import AllSpansBatchSpanProcessor
+
+        batch_procs = [
+            proc
+            for proc in getattr(provider._active_span_processor, "_span_processors", ())
+            if isinstance(proc, AllSpansBatchSpanProcessor)
+        ]
+        assert len(batch_procs) == 1
+        proc = batch_procs[0]
+        if hasattr(proc, "_batch_processor"):
+            orig_emit = proc._batch_processor.emit
+
+            def tracked_emit(span, _orig=orig_emit):
+                batch_emit_calls.append(span.name)
+                return _orig(span)
+
+            proc._batch_processor.emit = tracked_emit
+        elif hasattr(getattr(proc, "queue", None), "appendleft"):
+
+            class TrackedDeque(collections.deque):
+                def appendleft(self, span):
+                    batch_emit_calls.append(span.name)
+                    return super().appendleft(span)
+
+            with getattr(proc, "condition", nullcontext()):
+                proc.queue = TrackedDeque(proc.queue, maxlen=proc.queue.maxlen)
+        elif hasattr(getattr(proc, "queue", None), "put_nowait"):
+            orig_put_nowait = proc.queue.put_nowait
+
+            def tracked_put_nowait(span, _orig=orig_put_nowait):
+                batch_emit_calls.append(span.name)
+                return _orig(span)
+
+            proc.queue.put_nowait = tracked_put_nowait
+        else:
+            pytest.fail("Unexpected AllSpansBatchSpanProcessor queue implementation")
+
+    tracer = provider.get_tracer("internal.filter.test")
+    with tracer.start_as_current_span("internal_only", kind=SpanKind.INTERNAL) as span:
+        assert span.is_recording() is True
+        assert span.get_span_context().trace_flags.sampled is False
+
+    assert provider.force_flush()
+    assert spy.exported == []
+    assert spy.export_calls == 0
+    assert batch_emit_calls == []
+
+
+@pytest.mark.parametrize("export_batch", [True, False])
+def test_unsampled_server_and_nested_client_exported_with_internal_omitted(export_batch):
+    """Unsampled SERVER and nested CLIENT under INTERNAL export with context propagation intact."""
+    from opentelemetry.propagate import inject
+    from opentelemetry.trace import SpanKind
+
+    exporter = InMemorySpanExporter()
+    provider = tp_trace.init(
+        project_name="internal-filter-nested",
+        sample_rate=0.0,
+        exporter=exporter,
+        export_batch=export_batch,
+        auto_patch=False,
+        metrics_enabled=False,
+    )
+
+    tracer = provider.get_tracer("internal.nested.test")
+    carrier = {}
+    with tracer.start_as_current_span("GET /api/orders/", kind=SpanKind.SERVER) as server_span:
+        assert server_span.is_recording() is True
+        assert server_span.get_span_context().trace_flags.sampled is False
+
+        with tracer.start_as_current_span("django.view", kind=SpanKind.INTERNAL) as internal_span:
+            assert internal_span.is_recording() is True
+            assert internal_span.get_span_context().trace_flags.sampled is False
+            inject(carrier)
+
+            with tracer.start_as_current_span(
+                "SELECT orders",
+                kind=SpanKind.CLIENT,
+                attributes={"db.system": "postgresql"},
+            ) as client_span:
+                assert client_span.is_recording() is True
+                assert client_span.get_span_context().trace_flags.sampled is False
+
+            with tracer.start_as_current_span("celery.apply_async", kind=SpanKind.PRODUCER):
+                pass
+            with tracer.start_as_current_span("celery.run", kind=SpanKind.CONSUMER):
+                pass
+
+    assert provider.force_flush()
+
+    exported = exporter.get_finished_spans()
+    exported_by_name = {span.name: span for span in exported}
+    assert "django.view" not in exported_by_name
+    assert set(exported_by_name.keys()) == {
+        "GET /api/orders/",
+        "SELECT orders",
+        "celery.apply_async",
+        "celery.run",
+    }
+
+    exported_server = exported_by_name["GET /api/orders/"]
+    exported_client = exported_by_name["SELECT orders"]
+    assert exported_client.context.trace_id == exported_server.context.trace_id
+    assert exported_client.parent is not None
+    assert exported_client.parent.span_id == internal_span.get_span_context().span_id
+    assert exported_server.context.trace_flags.sampled is False
+    assert exported_client.context.trace_flags.sampled is False
+
+    expected_trace_id = format(exported_server.context.trace_id, "032x")
+    expected_internal_id = format(internal_span.get_span_context().span_id, "016x")
+    expected_flags = format(internal_span.get_span_context().trace_flags, "02x")
+    assert carrier["traceparent"] == f"00-{expected_trace_id}-{expected_internal_id}-{expected_flags}"
+    assert int(expected_flags, 16) & 1 == 0
+
+
+@pytest.mark.parametrize("export_batch", [True, False])
+def test_sampled_internal_span_is_exported(export_batch):
+    """Sampled SpanKind.INTERNAL spans continue to be exported in both batch and sync modes."""
+    from opentelemetry.trace import SpanKind
+
+    exporter = InMemorySpanExporter()
+    provider = tp_trace.init(
+        project_name="internal-filter-sampled",
+        sample_rate=1.0,
+        exporter=exporter,
+        export_batch=export_batch,
+        auto_patch=False,
+        metrics_enabled=False,
+    )
+
+    tracer = provider.get_tracer("internal.sampled.test")
+    with tracer.start_as_current_span("GET /api/items/", kind=SpanKind.SERVER):
+        with tracer.start_as_current_span("django.middleware.auth", kind=SpanKind.INTERNAL) as internal_span:
+            assert internal_span.get_span_context().trace_flags.sampled is True
+            with tracer.start_as_current_span("redis.get", kind=SpanKind.CLIENT):
+                pass
+
+    assert provider.force_flush()
+
+    exported = exporter.get_finished_spans()
+    exported_names = [span.name for span in exported]
+    assert "django.middleware.auth" in exported_names
+    assert set(exported_names) == {"GET /api/items/", "django.middleware.auth", "redis.get"}
+    internal_exported = next(s for s in exported if s.name == "django.middleware.auth")
+    assert internal_exported.context.trace_flags.sampled is True
