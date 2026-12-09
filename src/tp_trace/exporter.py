@@ -41,26 +41,14 @@ def _ensure_normalized_attributes(span: Any) -> None:
         pass
 
 
-def _is_unsampled_internal_span(span: Any) -> bool:
+def _is_unsampled_internal_span(span: ReadableSpan) -> bool:
     """Return True for SpanKind.INTERNAL spans in metrics-only (RECORD_ONLY) traces."""
     try:
-        kind = getattr(span, "kind", None)
-        if kind is None:
-            kind = getattr(span, "_kind", None)
-        if kind != SpanKind.INTERNAL:
+        if span.kind != SpanKind.INTERNAL:
             return False
 
-        ctx = getattr(span, "context", None)
-        if ctx is None and hasattr(span, "get_span_context"):
-            ctx = span.get_span_context()
-        if ctx is None:
-            return False
-
-        trace_flags = getattr(ctx, "trace_flags", None)
-        if trace_flags is None:
-            return False
-
-        return not bool(getattr(trace_flags, "sampled", False))
+        ctx = span.get_span_context()
+        return ctx is not None and not bool(ctx.trace_flags.sampled)
     except Exception:
         return False
 
@@ -157,7 +145,7 @@ class AllSpansBatchSpanProcessor(BatchSpanProcessor):
     this processor forwards sampled spans and non-INTERNAL RECORD_ONLY unsampled spans.
     Unsampled SpanKind.INTERNAL spans are skipped before entering the export queue because
     spanmetrics drops internal spans anyway. The Collector aggregates exported spans into golden
-    signals and tail-samples unsampled traces before exporting to Tempo.
+    signals and statelessly drops unsampled spans before exporting traces to Tempo.
     """
 
     def _warn_queue_failure(self, reason: Any) -> None:

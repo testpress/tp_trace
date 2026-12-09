@@ -870,9 +870,20 @@ def test_all_spans_batch_span_processor_older_otel_queue_fallback():
     assert len(mock_deque) == 1
     assert mock_deque[0].name == "older_otel_deque_span"
 
+    internal_unsampled = ReadableSpan(
+        name="older_otel_internal_unsampled",
+        kind=SpanKind.INTERNAL,
+        context=SpanContext(trace_id=1, span_id=3, is_remote=False, trace_flags=TraceFlags(0)),
+    )
+    processor.on_end(internal_unsampled)
+    assert len(mock_deque) == 1
+
     # Test queue.Queue fallback
     mock_queue: queue.Queue = queue.Queue(maxsize=10)
     processor.queue = mock_queue
+
+    processor.on_end(internal_unsampled)
+    assert mock_queue.empty()
 
     span2 = ReadableSpan(
         name="older_otel_queue_span",
@@ -1194,15 +1205,44 @@ def test_unsampled_internal_span_omitted_before_queue_or_sync_export(export_batc
 
     batch_emit_calls = []
     if export_batch:
-        for proc in getattr(provider._active_span_processor, "_span_processors", ()):
-            if hasattr(proc, "_batch_processor"):
-                orig_emit = proc._batch_processor.emit
+        import collections
+        from contextlib import nullcontext
+        from tp_trace.exporter import AllSpansBatchSpanProcessor
 
-                def tracked_emit(span, _orig=orig_emit):
+        batch_procs = [
+            proc
+            for proc in getattr(provider._active_span_processor, "_span_processors", ())
+            if isinstance(proc, AllSpansBatchSpanProcessor)
+        ]
+        assert len(batch_procs) == 1
+        proc = batch_procs[0]
+        if hasattr(proc, "_batch_processor"):
+            orig_emit = proc._batch_processor.emit
+
+            def tracked_emit(span, _orig=orig_emit):
+                batch_emit_calls.append(span.name)
+                return _orig(span)
+
+            proc._batch_processor.emit = tracked_emit
+        elif hasattr(getattr(proc, "queue", None), "appendleft"):
+
+            class TrackedDeque(collections.deque):
+                def appendleft(self, span):
                     batch_emit_calls.append(span.name)
-                    return _orig(span)
+                    return super().appendleft(span)
 
-                proc._batch_processor.emit = tracked_emit
+            with getattr(proc, "condition", nullcontext()):
+                proc.queue = TrackedDeque(proc.queue, maxlen=proc.queue.maxlen)
+        elif hasattr(getattr(proc, "queue", None), "put_nowait"):
+            orig_put_nowait = proc.queue.put_nowait
+
+            def tracked_put_nowait(span, _orig=orig_put_nowait):
+                batch_emit_calls.append(span.name)
+                return _orig(span)
+
+            proc.queue.put_nowait = tracked_put_nowait
+        else:
+            pytest.fail("Unexpected AllSpansBatchSpanProcessor queue implementation")
 
     tracer = provider.get_tracer("internal.filter.test")
     with tracer.start_as_current_span("internal_only", kind=SpanKind.INTERNAL) as span:
