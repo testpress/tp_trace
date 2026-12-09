@@ -75,6 +75,8 @@ def init(
     ignore_endpoints: Optional[List[str]] = None,
     endpoint_sample_rules: Optional[Dict[str, float]] = None,
     metric_readers: Optional[List[Any]] = None,
+    bsp_schedule_delay_ms: Optional[int] = None,
+    bsp_max_export_batch_size: Optional[int] = None,
     **kwargs: Any,
 ) -> TracerProvider:
     """
@@ -93,6 +95,16 @@ def init(
     The project name is auto-detected from Django settings if not provided.
     The OTLP endpoint defaults to OTEL_EXPORTER_OTLP_ENDPOINT env var,
     then http://localhost:4318.
+
+    Optional batch span processor arguments (when ``export_batch=True`` and
+    ``span_processor`` is not provided):
+      - ``bsp_schedule_delay_ms``: Delay in milliseconds between batch exports
+        (overrides ``OTEL_BSP_SCHEDULE_DELAY``). When omitted or ``None``,
+        honors ``OTEL_BSP_SCHEDULE_DELAY`` (default ``1000``).
+      - ``bsp_max_export_batch_size``: Maximum spans exported per batch
+        (overrides ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE``). When omitted or ``None``,
+        honors ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE`` (default ``256``, bounded by
+        ``OTEL_BSP_MAX_QUEUE_SIZE``).
 
     Resource attributes follow OTel semantic conventions:
       service.name (= the project), service.version, deployment.environment.name, service.instance.id
@@ -232,7 +244,10 @@ def init(
 
                 if span_processor is None:
                     if export_batch:
-                        batch_options = batch_export_options()
+                        batch_options = batch_export_options(
+                            schedule_delay_millis=bsp_schedule_delay_ms,
+                            max_export_batch_size=bsp_max_export_batch_size,
+                        )
                         span_processor = AllSpansBatchSpanProcessor(
                             safe_exporter,
                             max_queue_size=batch_options["max_queue_size"],
