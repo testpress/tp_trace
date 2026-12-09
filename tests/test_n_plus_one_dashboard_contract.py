@@ -165,15 +165,32 @@ def test_collector_spanmetrics_pipeline_and_filters():
     pipelines = cfg["service"]["pipelines"]
     metrics = pipelines["traces/spanmetrics"]
     assert metrics["receivers"] == ["otlp"]
-    assert metrics["exporters"] == ["spanmetrics"]
+    assert metrics["exporters"] == ["routing/spanmetrics"]
     assert metrics["processors"] == [
-        "memory_limiter", "resource/drop_ephemeral", "resource/drop_metric_institute", "filter/spanmetrics_drop_internal",
-        "transform/sql_add_probe", "redaction/sql", "transform/sql_check_probe",
-        "transform/spanmetrics_route", "transform/spanmetrics_sanitize", "batch",
+        "memory_limiter", "resource/drop_metric_institute", "filter/spanmetrics_drop_internal",
     ]
+    assert pipelines["traces/spanmetrics_sql"]["receivers"] == ["routing/spanmetrics"]
+    assert pipelines["traces/spanmetrics_sql"]["exporters"] == ["spanmetrics"]
+    assert pipelines["traces/spanmetrics_sql"]["processors"] == [
+        "transform/sql_add_probe", "redaction/sql", "transform/sql_check_probe",
+        "resource/drop_ephemeral", "transform/spanmetrics_route", "transform/spanmetrics_sanitize", "batch",
+    ]
+    assert pipelines["traces/spanmetrics_non_sql"]["receivers"] == ["routing/spanmetrics"]
+    assert pipelines["traces/spanmetrics_non_sql"]["exporters"] == ["spanmetrics"]
+    assert pipelines["traces/spanmetrics_non_sql"]["processors"] == [
+        "resource/drop_ephemeral", "transform/spanmetrics_route", "transform/spanmetrics_sanitize", "batch",
+    ]
+    routing = cfg["connectors"]["routing/spanmetrics"]
+    assert routing["default_pipelines"] == ["traces/spanmetrics_non_sql"]
+    assert routing["table"][0]["pipelines"] == ["traces/spanmetrics_sql"]
+    route_condition = routing["table"][0]["condition"]
+    for key in ("db.query.text", "db.query", "db.statement", "db.statement.full", "db.statement.fingerprint"):
+        assert f'span.attributes["{key}"] != nil' in route_condition
+    assert '(scope.name == "tp_trace.postgres" and span.name == "db.query")' in route_condition
     assert pipelines["traces"]["processors"] == [
-        "memory_limiter", "resource/drop_ephemeral", "tail_sampling",
-        "transform/sql_add_probe", "redaction/sql", "transform/sql_check_probe", "batch",
+        "memory_limiter", "tail_sampling",
+        "transform/sql_add_probe", "redaction/sql", "transform/sql_check_probe",
+        "resource/drop_ephemeral", "batch",
     ]
     assert cfg["processors"]["transform/sql_add_probe"]["error_mode"] == "propagate"
     assert cfg["processors"]["transform/sql_check_probe"]["error_mode"] == "propagate"

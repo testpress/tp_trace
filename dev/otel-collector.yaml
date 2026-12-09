@@ -69,6 +69,20 @@ connectors:
     # Bound combinations within each resource aggregation (not a global series cap).
     aggregation_cardinality_limit: 5000
 
+  routing/spanmetrics:
+    default_pipelines: [traces/spanmetrics_non_sql]
+    error_mode: ignore
+    table:
+      - context: span
+        condition: >-
+          span.attributes["db.query.text"] != nil or
+          span.attributes["db.query"] != nil or
+          span.attributes["db.statement"] != nil or
+          span.attributes["db.statement.full"] != nil or
+          span.attributes["db.statement.fingerprint"] != nil or
+          (scope.name == "tp_trace.postgres" and span.name == "db.query")
+        pipelines: [traces/spanmetrics_sql]
+
 processors:
   memory_limiter:
     check_interval: 500ms
@@ -87,13 +101,14 @@ processors:
       - context: span
         conditions:
           - >-
-            (span.attributes["db.query.text"] != nil or span.attributes["db.query"] != nil or span.attributes["db.statement"] != nil or span.attributes["db.statement.full"] != nil or span.attributes["db.statement.fingerprint"] != nil)
+            (span.attributes["db.query.text"] != nil or span.attributes["db.query"] != nil or span.attributes["db.statement"] != nil or span.attributes["db.statement.full"] != nil or span.attributes["db.statement.fingerprint"] != nil or (scope.name == "tp_trace.postgres" and span.name == "db.query"))
             and (span.attributes["db.system.name"] == nil or span.attributes["db.system.name"] == "postgresql")
             and (span.attributes["db.system"] == nil or span.attributes["db.system"] == "postgresql")
         statements:
           - set(span.attributes["otel_collector.sql_prepared"], true)
-          - set(span.name, "db.query")
-          - delete_key(span.attributes, "normalized.operation")
+          # Grafana drilldowns match the deployed SDK's names and labels exactly.
+          - 'set(span.name, "db.query") where not (scope.name == "tp_trace.postgres" and resource.attributes["telemetry.sdk.name"] == "tp_trace" and resource.attributes["telemetry.sdk.version"] == "0.4.1")'
+          - 'delete_key(span.attributes, "normalized.operation") where not (scope.name == "tp_trace.postgres" and resource.attributes["telemetry.sdk.name"] == "tp_trace" and resource.attributes["telemetry.sdk.version"] == "0.4.1")'
           - set(span.attributes["db.system"], span.attributes["db.system.name"]) where span.attributes["db.system"] == nil and span.attributes["db.system.name"] != nil
           - delete_key(span.attributes, "db.query.text") where span.attributes["db.query.text"] != nil and not IsString(span.attributes["db.query.text"])
           - set(span.attributes["db.query.text"], Concat(["SELECT 'tp_sql_redact'; ", span.attributes["db.query.text"]], "")) where span.attributes["db.query.text"] != nil
@@ -111,16 +126,30 @@ processors:
           - set(span.attributes["resource.name"], Concat(["SELECT 'tp_sql_redact'; ", span.attributes["resource.name"]], "")) where span.attributes["resource.name"] != nil
       - context: span
         conditions:
-          - span.attributes["otel_collector.sql_prepared"] == true or span.attributes["db.system.name"] == "postgresql" or span.attributes["db.system"] == "postgresql"
-        statements:
-          - set(span.status.message, "") where span.status.code == STATUS_CODE_ERROR
-      - context: spanevent
-        statements:
-          # PostgreSQL errors can include SQL and the values that triggered them.
           - >-
-            delete_matching_keys(spanevent.attributes, "^exception[.](message|stacktrace)$")
-            where spanevent.name == "exception" and (span.attributes["otel_collector.sql_prepared"] == true
-            or span.attributes["db.system.name"] == "postgresql" or span.attributes["db.system"] == "postgresql")
+            (span.attributes["otel_collector.sql_prepared"] == true or span.attributes["db.system.name"] == "postgresql" or span.attributes["db.system"] == "postgresql")
+            or (scope.name == "opentelemetry.instrumentation.django" or scope.name == "tp_trace.django")
+            or ((scope.name == "opentelemetry.instrumentation.celery" or scope.name == "tp_trace.celery")
+            and (IsMatch(span.attributes["error.type"], "(?i)(^|[.])(psycopg2?|IntegrityError|DataError|ProgrammingError|OperationalError|DatabaseError)([.]|$)") or IsMatch(span.status.message, "(?i)DETAIL:[[:space:]]+Key|LINE[[:space:]]+[0-9]+:")))
+        statements:
+          - >-
+            set(span.status.message, "") where span.status.code == STATUS_CODE_ERROR
+            and ((span.attributes["otel_collector.sql_prepared"] == true or span.attributes["db.system.name"] == "postgresql" or span.attributes["db.system"] == "postgresql") or not IsMatch(span.status.message, "^HTTP [45][0-9]{2}$"))
+      - context: spanevent
+        conditions:
+          # A Django or Celery parent can repeat the database exception.
+          - >-
+            spanevent.name == "exception" and ((span.attributes["otel_collector.sql_prepared"] == true or span.attributes["db.system.name"] == "postgresql" or span.attributes["db.system"] == "postgresql")
+            or (scope.name == "opentelemetry.instrumentation.django" or scope.name == "tp_trace.django")
+            or ((scope.name == "opentelemetry.instrumentation.celery" or scope.name == "tp_trace.celery")
+            and (IsMatch(span.attributes["error.type"], "(?i)(^|[.])(psycopg2?|IntegrityError|DataError|ProgrammingError|OperationalError|DatabaseError)([.]|$)")
+            or IsMatch(spanevent.attributes["exception.type"], "(?i)(^|[.])(psycopg2?|IntegrityError|DataError|ProgrammingError|OperationalError|DatabaseError)([.]|$)")
+            or IsMatch(spanevent.attributes["exception.message"], "(?i)DETAIL:[[:space:]]+Key|LINE[[:space:]]+[0-9]+:"))))
+        statements:
+          - >-
+            set(span.status.message, "") where span.status.code == STATUS_CODE_ERROR
+            and ((span.attributes["otel_collector.sql_prepared"] == true or span.attributes["db.system.name"] == "postgresql" or span.attributes["db.system"] == "postgresql") or not IsMatch(span.status.message, "^HTTP [45][0-9]{2}$"))
+          - delete_matching_keys(spanevent.attributes, "^exception[.](message|stacktrace)$")
 
   redaction/sql:
     allow_all_keys: true
@@ -149,36 +178,77 @@ processors:
           # The sanitizer can leave sensitive text inside SQL comments.
           - >-
             delete_key(span.attributes, "db.query.text") where span.attributes["db.query.text"] != nil
-            and (not IsMatch(span.attributes["db.query.text"], "^SELECT [?]; ") or IsMatch(span.attributes["db.query.text"], "--|/[*]"))
-          - replace_pattern(span.attributes["db.query.text"], "^SELECT [?]; ", "") where span.attributes["db.query.text"] != nil
+            and (not HasPrefix(span.attributes["db.query.text"], "SELECT ?; ")
+            or Index(span.attributes["db.query.text"], "--") >= 0 or Index(span.attributes["db.query.text"], "/*") >= 0)
+          - set(span.attributes["db.query.text"], TrimPrefix(span.attributes["db.query.text"], "SELECT ?; ")) where span.attributes["db.query.text"] != nil
           - >-
             delete_key(span.attributes, "db.query") where span.attributes["db.query"] != nil
-            and (not IsMatch(span.attributes["db.query"], "^SELECT [?]; ") or IsMatch(span.attributes["db.query"], "--|/[*]"))
-          - replace_pattern(span.attributes["db.query"], "^SELECT [?]; ", "") where span.attributes["db.query"] != nil
+            and (not HasPrefix(span.attributes["db.query"], "SELECT ?; ")
+            or Index(span.attributes["db.query"], "--") >= 0 or Index(span.attributes["db.query"], "/*") >= 0)
+          - set(span.attributes["db.query"], TrimPrefix(span.attributes["db.query"], "SELECT ?; ")) where span.attributes["db.query"] != nil
           - >-
             delete_key(span.attributes, "db.statement") where span.attributes["db.statement"] != nil
-            and (not IsMatch(span.attributes["db.statement"], "^SELECT [?]; ") or IsMatch(span.attributes["db.statement"], "--|/[*]"))
-          - replace_pattern(span.attributes["db.statement"], "^SELECT [?]; ", "") where span.attributes["db.statement"] != nil
+            and (not HasPrefix(span.attributes["db.statement"], "SELECT ?; ")
+            or Index(span.attributes["db.statement"], "--") >= 0 or Index(span.attributes["db.statement"], "/*") >= 0)
+          - set(span.attributes["db.statement"], TrimPrefix(span.attributes["db.statement"], "SELECT ?; ")) where span.attributes["db.statement"] != nil
           - >-
             delete_key(span.attributes, "db.statement.full") where span.attributes["db.statement.full"] != nil
-            and (not IsMatch(span.attributes["db.statement.full"], "^SELECT [?]; ") or IsMatch(span.attributes["db.statement.full"], "--|/[*]"))
-          - replace_pattern(span.attributes["db.statement.full"], "^SELECT [?]; ", "") where span.attributes["db.statement.full"] != nil
+            and (not HasPrefix(span.attributes["db.statement.full"], "SELECT ?; ")
+            or Index(span.attributes["db.statement.full"], "--") >= 0 or Index(span.attributes["db.statement.full"], "/*") >= 0)
+          - set(span.attributes["db.statement.full"], TrimPrefix(span.attributes["db.statement.full"], "SELECT ?; ")) where span.attributes["db.statement.full"] != nil
           - >-
             delete_key(span.attributes, "db.statement.fingerprint") where span.attributes["db.statement.fingerprint"] != nil
-            and (not IsMatch(span.attributes["db.statement.fingerprint"], "^SELECT [?]; ") or IsMatch(span.attributes["db.statement.fingerprint"], "--|/[*]"))
-          - replace_pattern(span.attributes["db.statement.fingerprint"], "^SELECT [?]; ", "") where span.attributes["db.statement.fingerprint"] != nil
+            and (not HasPrefix(span.attributes["db.statement.fingerprint"], "SELECT ?; ")
+            or Index(span.attributes["db.statement.fingerprint"], "--") >= 0 or Index(span.attributes["db.statement.fingerprint"], "/*") >= 0)
+          - set(span.attributes["db.statement.fingerprint"], TrimPrefix(span.attributes["db.statement.fingerprint"], "SELECT ?; ")) where span.attributes["db.statement.fingerprint"] != nil
           - >-
             delete_key(span.attributes, "db.query.summary") where span.attributes["db.query.summary"] != nil
-            and (not IsMatch(span.attributes["db.query.summary"], "^SELECT [?]; ") or IsMatch(span.attributes["db.query.summary"], "--|/[*]"))
-          - replace_pattern(span.attributes["db.query.summary"], "^SELECT [?]; ", "") where span.attributes["db.query.summary"] != nil
+            and (not HasPrefix(span.attributes["db.query.summary"], "SELECT ?; ")
+            or Index(span.attributes["db.query.summary"], "--") >= 0 or Index(span.attributes["db.query.summary"], "/*") >= 0)
+          - set(span.attributes["db.query.summary"], TrimPrefix(span.attributes["db.query.summary"], "SELECT ?; ")) where span.attributes["db.query.summary"] != nil
           - >-
             delete_key(span.attributes, "resource.name") where span.attributes["resource.name"] != nil
-            and (not IsMatch(span.attributes["resource.name"], "^SELECT [?]; ") or IsMatch(span.attributes["resource.name"], "--|/[*]"))
-          - replace_pattern(span.attributes["resource.name"], "^SELECT [?]; ", "") where span.attributes["resource.name"] != nil
+            and (not HasPrefix(span.attributes["resource.name"], "SELECT ?; ")
+            or Index(span.attributes["resource.name"], "--") >= 0 or Index(span.attributes["resource.name"], "/*") >= 0)
+          - set(span.attributes["resource.name"], TrimPrefix(span.attributes["resource.name"], "SELECT ?; ")) where span.attributes["resource.name"] != nil
+          # PostgreSQL keeps these identifiers, which would split metrics by tenant or savepoint.
+          - replace_pattern(span.attributes["db.query.text"], "(?is)^(SET(?:\\s+(?:SESSION|LOCAL))?)\\s+\"?search_path\"?\\s*(?:=|TO\\b).*$", "$$1 search_path = ?") where span.attributes["db.query.text"] != nil
+          - replace_pattern(span.attributes["db.query.text"], "(?is)^((?:RELEASE\\s+|ROLLBACK\\s+TO\\s+)?SAVEPOINT)\\s+.+$", "$$1 ?") where span.attributes["db.query.text"] != nil
+          - replace_pattern(span.attributes["db.query"], "(?is)^(SET(?:\\s+(?:SESSION|LOCAL))?)\\s+\"?search_path\"?\\s*(?:=|TO\\b).*$", "$$1 search_path = ?") where span.attributes["db.query"] != nil
+          - replace_pattern(span.attributes["db.query"], "(?is)^((?:RELEASE\\s+|ROLLBACK\\s+TO\\s+)?SAVEPOINT)\\s+.+$", "$$1 ?") where span.attributes["db.query"] != nil
+          - replace_pattern(span.attributes["db.statement"], "(?is)^(SET(?:\\s+(?:SESSION|LOCAL))?)\\s+\"?search_path\"?\\s*(?:=|TO\\b).*$", "$$1 search_path = ?") where span.attributes["db.statement"] != nil
+          - replace_pattern(span.attributes["db.statement"], "(?is)^((?:RELEASE\\s+|ROLLBACK\\s+TO\\s+)?SAVEPOINT)\\s+.+$", "$$1 ?") where span.attributes["db.statement"] != nil
+          - replace_pattern(span.attributes["db.statement.full"], "(?is)^(SET(?:\\s+(?:SESSION|LOCAL))?)\\s+\"?search_path\"?\\s*(?:=|TO\\b).*$", "$$1 search_path = ?") where span.attributes["db.statement.full"] != nil
+          - replace_pattern(span.attributes["db.statement.full"], "(?is)^((?:RELEASE\\s+|ROLLBACK\\s+TO\\s+)?SAVEPOINT)\\s+.+$", "$$1 ?") where span.attributes["db.statement.full"] != nil
+          - replace_pattern(span.attributes["db.statement.fingerprint"], "(?is)^(SET(?:\\s+(?:SESSION|LOCAL))?)\\s+\"?search_path\"?\\s*(?:=|TO\\b).*$", "$$1 search_path = ?") where span.attributes["db.statement.fingerprint"] != nil
+          - replace_pattern(span.attributes["db.statement.fingerprint"], "(?is)^((?:RELEASE\\s+|ROLLBACK\\s+TO\\s+)?SAVEPOINT)\\s+.+$", "$$1 ?") where span.attributes["db.statement.fingerprint"] != nil
+          - replace_pattern(span.attributes["db.query.summary"], "(?is)^(SET(?:\\s+(?:SESSION|LOCAL))?)\\s+\"?search_path\"?\\s*(?:=|TO\\b).*$", "$$1 search_path = ?") where span.attributes["db.query.summary"] != nil
+          - replace_pattern(span.attributes["db.query.summary"], "(?is)^((?:RELEASE\\s+|ROLLBACK\\s+TO\\s+)?SAVEPOINT)\\s+.+$", "$$1 ?") where span.attributes["db.query.summary"] != nil
+          - replace_pattern(span.attributes["resource.name"], "(?is)^(SET(?:\\s+(?:SESSION|LOCAL))?)\\s+\"?search_path\"?\\s*(?:=|TO\\b).*$", "$$1 search_path = ?") where span.attributes["resource.name"] != nil
+          - replace_pattern(span.attributes["resource.name"], "(?is)^((?:RELEASE\\s+|ROLLBACK\\s+TO\\s+)?SAVEPOINT)\\s+.+$", "$$1 ?") where span.attributes["resource.name"] != nil
+      - context: span
+        conditions:
+          - 'span.attributes["otel_collector.sql_prepared"] == true and not (scope.name == "tp_trace.postgres" and resource.attributes["telemetry.sdk.name"] == "tp_trace" and resource.attributes["telemetry.sdk.version"] == "0.4.1")'
+        statements:
           # Derive the metric label from the same sanitized query kept in Tempo.
           - set(span.attributes["normalized.operation"], "db.query")
           - set(span.attributes["normalized.operation"], span.attributes["db.query.text"]) where span.attributes["db.query.text"] != nil and span.attributes["db.query.text"] != ""
-          - replace_pattern(span.attributes["normalized.operation"], "(?s)^(.{256}).+$", "$$1")
+          # Group variable-length placeholder lists and batch inserts.
+          - set(span.cache["operation_upper"], ToUpperCase(span.attributes["normalized.operation"]))
+          - >-
+            replace_pattern(span.attributes["normalized.operation"],
+            "(?i)\\b(IN|NOT\\s+IN)\\s*\\(\\s*(?:\\?|%\\s*s|[$$]\\d+)(?:\\s*,\\s*(?:\\?|%\\s*s|[$$]\\d+))*\\s*\\)", "$$1 (?)")
+            where Index(span.cache["operation_upper"], "(") >= 0 and Index(span.cache["operation_upper"], "IN") >= 0
+          - >-
+            replace_pattern(span.attributes["normalized.operation"],
+            "(?i)\\bVALUES\\s*\\([^)]+\\)(?:\\s*,\\s*\\([^)]+\\))+", "VALUES (...)")
+            where Index(span.cache["operation_upper"], "VALUES") >= 0
+          - replace_pattern(span.attributes["normalized.operation"], "(?s)^(.{256}).+$", "$$1") where Len(span.attributes["normalized.operation"]) > 256
+          - >-
+            set(span.name, Concat(["🟢 ", span.attributes["normalized.operation"]], ""))
+            where span.attributes["normalized.operation"] != "db.query"
+      - context: span
+        statements:
           - delete_key(span.attributes, "otel_collector.sql_prepared")
 
   # Deploy before enabling delta SDK exports. Preserve datapoint worker_id.
@@ -357,11 +427,12 @@ service:
         - otlp
       processors:
         - memory_limiter
-        - resource/drop_ephemeral
         - tail_sampling
         - transform/sql_add_probe
         - redaction/sql
         - transform/sql_check_probe
+        # Keep the SDK version available until SQL handling finishes.
+        - resource/drop_ephemeral
         - batch
       exporters:
         - otlp/tempo
@@ -371,12 +442,30 @@ service:
         - otlp
       processors:
         - memory_limiter
-        - resource/drop_ephemeral
         - resource/drop_metric_institute
         - filter/spanmetrics_drop_internal
+      exporters:
+        - routing/spanmetrics
+
+    traces/spanmetrics_sql:
+      receivers:
+        - routing/spanmetrics
+      processors:
         - transform/sql_add_probe
         - redaction/sql
         - transform/sql_check_probe
+        - resource/drop_ephemeral
+        - transform/spanmetrics_route
+        - transform/spanmetrics_sanitize
+        - batch
+      exporters:
+        - spanmetrics
+
+    traces/spanmetrics_non_sql:
+      receivers:
+        - routing/spanmetrics
+      processors:
+        - resource/drop_ephemeral
         - transform/spanmetrics_route
         - transform/spanmetrics_sanitize
         - batch
