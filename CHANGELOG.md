@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.4] - 2026-12-09
+
+### Added
+- Add `bsp_schedule_delay_ms` and `bsp_max_export_batch_size` options to `tp_trace.init()` to configure batch span export delay and batch size directly without mutating `os.environ`.
+
+### Changed
+- Skip exporting unsampled (`RECORD_ONLY`) `SpanKind.INTERNAL` spans in `AllSpansBatchSpanProcessor` and `AllSpansSimpleSpanProcessor` before batch queueing or synchronous export, while preserving context propagation, sampled `INTERNAL` spans, and all non-`INTERNAL` spans for Collector RED metrics.
+- Replace stateful `tail_sampling` in the development OpenTelemetry Collector configuration with stateless head-based `filter/drop_unsampled` filtering on `tp_trace.sampled == true`, and route SQL spans through dedicated `routing/spanmetrics` sanitization and error-scrubbing pipelines.
+
 ## [0.4.3] - 2026-12-08
 
 ### Changed
