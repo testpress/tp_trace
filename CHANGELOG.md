@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.5] - 2026-12-10
+
+### Changed
+- Skip creating Django middleware and template spans on unsampled requests while preserving sampled traces and request-breakdown metrics.
+- Use SDK request-breakdown metrics in the Grafana Service Overview.
+
 ## [0.4.4] - 2026-12-09
 
 ### Added
