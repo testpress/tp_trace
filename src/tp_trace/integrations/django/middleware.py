@@ -16,7 +16,7 @@ from opentelemetry.trace import SpanKind
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
 from tp_trace.safety import attempt
-from tp_trace.tracing import traced_span
+from tp_trace.tracing import has_unsampled_recording_parent, traced_span
 
 logger = logging.getLogger("tp_trace.integrations.django.middleware")
 
@@ -36,6 +36,13 @@ def _inspect_and_propagate_request_tags(request: Any) -> None:
         pass
 
 
+def _inspect_request_args(args: Any) -> None:
+    for arg in args:
+        if hasattr(arg, "META") or hasattr(arg, "path"):
+            _inspect_and_propagate_request_tags(arg)
+            break
+
+
 _HOOK_METHODS = (
     "__call__",
     "process_request",
@@ -52,6 +59,10 @@ def _make_hook_wrapper(integration: Optional[Any], mw_path: str, mw_short: str, 
     def _wrapper(wrapped_call: Callable, inst: Any, a: Any, k: Any):
         if integration is not None and not getattr(integration, "_instrumented", False):
             return wrapped_call(*a, **k)
+        if has_unsampled_recording_parent():
+            res = wrapped_call(*a, **k)
+            _inspect_request_args(a)
+            return res
 
         attrs = {
             "span.type": "web",
@@ -67,10 +78,7 @@ def _make_hook_wrapper(integration: Optional[Any], mw_path: str, mw_short: str, 
 
         with traced_span(span_name, kind=SpanKind.INTERNAL, attributes=attrs, tracer_name="tp_trace.django"):
             res = wrapped_call(*a, **k)
-            for arg in a:
-                if hasattr(arg, "META") or hasattr(arg, "path"):
-                    _inspect_and_propagate_request_tags(arg)
-                    break
+            _inspect_request_args(a)
             return res
 
     return _wrapper
@@ -91,6 +99,10 @@ def _make_traced_middleware_factory(integration, mw_path, factory):
         def traced_get_response(request):
             if integration is not None and not getattr(integration, "_instrumented", False):
                 return inner(request)
+            if has_unsampled_recording_parent():
+                res = inner(request)
+                _inspect_and_propagate_request_tags(request)
+                return res
 
             attrs = {
                 "span.type": "web",

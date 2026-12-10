@@ -12,6 +12,7 @@ from opentelemetry.trace import (
     Span,
     SpanKind,
     StatusCode,
+    get_current_span,
     get_tracer,
 )
 
@@ -29,6 +30,21 @@ logger = logging.getLogger("tp_trace.tracing")
 _active_reentrant_guards: contextvars.ContextVar[FrozenSet[Tuple[int, str]]] = contextvars.ContextVar(
     "_tp_trace_active_guards", default=frozenset()
 )
+
+
+def has_unsampled_recording_parent(saved_parent: Optional[Span] = None) -> bool:
+    """Check whether internal work can keep the current unsampled parent."""
+    try:
+        span = get_current_span()
+        context = span.get_span_context()
+        if not context.is_valid or context.trace_flags.sampled or not span.is_recording():
+            return False
+        if saved_parent is None:
+            return True
+        saved_context = saved_parent.get_span_context()
+        return saved_context.trace_id == context.trace_id and not saved_context.trace_flags.sampled
+    except Exception:
+        return False
 
 
 def _with_request_route(
