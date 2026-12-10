@@ -77,6 +77,8 @@ def init(
     metric_readers: Optional[List[Any]] = None,
     bsp_schedule_delay_ms: Optional[int] = None,
     bsp_max_export_batch_size: Optional[int] = None,
+    *,
+    request_breakdown_enabled: bool = True,
     **kwargs: Any,
 ) -> TracerProvider:
     """
@@ -105,6 +107,9 @@ def init(
         (overrides ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE``). When omitted or ``None``,
         honors ``OTEL_BSP_MAX_EXPORT_BATCH_SIZE`` (default ``256``, bounded by
         ``OTEL_BSP_MAX_QUEUE_SIZE``).
+
+    Set ``request_breakdown_enabled=False`` to skip per-request dependency
+    timing calculations. Span export and other SDK metrics stay enabled.
 
     Resource attributes follow OTel semantic conventions:
       service.name (= the project), service.version, deployment.environment.name, service.instance.id
@@ -209,7 +214,7 @@ def init(
         except Exception as exc:
             logger.debug("tp_trace: Failed to register RouteEnrichingSpanProcessor: %s", exc)
 
-        if not config.disabled:
+        if not config.disabled and request_breakdown_enabled:
             try:
                 from tp_trace.breakdown import RequestBreakdownSpanProcessor
 

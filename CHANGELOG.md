@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.6b1] - 2026-12-10
+
+### Added
+- Add `request_breakdown_enabled` to `tp_trace.init()` so load tests can skip request breakdown calculations while continuing to export spans.
+
 ## [0.4.5] - 2026-12-10
 
 ### Changed

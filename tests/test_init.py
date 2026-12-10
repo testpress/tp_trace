@@ -1352,3 +1352,26 @@ def test_sampled_internal_span_is_exported(export_batch):
     assert set(exported_names) == {"GET /api/items/", "django.middleware.auth", "redis.get"}
     internal_exported = next(s for s in exported if s.name == "django.middleware.auth")
     assert internal_exported.context.trace_flags.sampled is True
+
+
+@pytest.mark.parametrize("options, expected_breakdowns", [({}, 1), ({"request_breakdown_enabled": False}, 0)])
+def test_request_breakdown_can_be_disabled_without_disabling_span_export(monkeypatch, options, expected_breakdowns):
+    from tp_trace import metrics
+
+    recorded_breakdowns = []
+    monkeypatch.setattr(metrics, "record_request_time_breakdown", lambda **kwargs: recorded_breakdowns.append(kwargs))
+    exporter = InMemorySpanExporter()
+    provider = tp_trace.init(
+        auto_patch=False, exporter=exporter, export_batch=False, sample_rate=1.0, metric_readers=[], **options
+    )
+    tracer = provider.get_tracer("test")
+    with tracer.start_as_current_span(
+        "GET /page/", kind=trace.SpanKind.SERVER, attributes={"normalized.service": "django"}
+    ):
+        with tracer.start_as_current_span(
+            "SELECT", kind=trace.SpanKind.CLIENT, attributes={"normalized.service": "postgres"}
+        ):
+            pass
+
+    assert len(recorded_breakdowns) == expected_breakdowns
+    assert [span.name for span in exporter.get_finished_spans()] == ["SELECT", "GET /page/"]
