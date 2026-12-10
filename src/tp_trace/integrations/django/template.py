@@ -9,7 +9,7 @@ from opentelemetry.trace import SpanKind, set_span_in_context
 from tp_trace.config import DEFAULT_EXCLUDE_PATTERNS
 from tp_trace.safety import UNTRACED, attempt
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
-from tp_trace.tracing import traced_span
+from tp_trace.tracing import has_unsampled_recording_parent, traced_span
 
 _in_template_span: ContextVar[bool] = ContextVar("in_template_span", default=False)
 _active_rendering_templates: ContextVar[FrozenSet[int]] = ContextVar("active_rendering_templates", default=frozenset())
@@ -66,6 +66,9 @@ def traced_template_render(wrapped: Callable, instance: Any, args: Any, kwargs: 
     # failure anywhere in it must degrade to an untraced render rather than
     # prevent the template from being rendered at all. ``None`` (nothing to
     # trace) and UNTRACED (telemetry fault) both render untraced.
+    if has_unsampled_recording_parent():
+        return wrapped(*args, **kwargs)
+
     plan = attempt(_plan_template_render, instance, default=UNTRACED, _label="plan_template_render")
     if plan is UNTRACED or plan is None:
         return wrapped(*args, **kwargs)
@@ -166,17 +169,6 @@ def traced_template_response_render(wrapped: Callable, instance: Any, args: Any,
     if cfg and not getattr(cfg, "template_enabled", True):
         return wrapped(*args, **kwargs)
 
-    template_str = _extract_response_template_name(instance)
-    span_name = "django.template.response.TemplateResponse.render"
-    span_attrs = {
-        "django.response.class": instance.__class__.__name__,
-    }
-    if template_str:
-        span_attrs["django.template.name"] = template_str
-
-    if cfg and cfg.tags:
-        span_attrs.update(cfg.tags)
-
     from .view import _RESPONSE_PARENT_SPANS
 
     parent_span = None
@@ -190,6 +182,20 @@ def traced_template_response_render(wrapped: Callable, instance: Any, args: Any,
             delattr(instance, "_tp_parent_span")
         except Exception:
             pass
+
+    if has_unsampled_recording_parent(parent_span):
+        return wrapped(*args, **kwargs)
+
+    template_str = _extract_response_template_name(instance)
+    span_name = "django.template.response.TemplateResponse.render"
+    span_attrs = {
+        "django.response.class": instance.__class__.__name__,
+    }
+    if template_str:
+        span_attrs["django.template.name"] = template_str
+
+    if cfg and cfg.tags:
+        span_attrs.update(cfg.tags)
 
     parent_ctx = set_span_in_context(parent_span) if parent_span else None
 
