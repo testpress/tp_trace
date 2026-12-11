@@ -6,7 +6,7 @@ import re
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-PINNED_REF = "5c3492fc13257f015f5fb9328bfd82d81309810e"
+PINNED_REF = "340595762163418dc8d6bf94a60c4106b0d68487"
 
 
 def _yaml(name):
@@ -59,5 +59,6 @@ def test_duplicate_backend_configs_and_sync_targets_are_removed():
     assert f"OBSERVABILITY_INFRA_REF ?= {PINNED_REF}" in makefile
     assert "OBSERVABILITY_PROJECT ?= testpress-observability" in makefile
     assert "OBSERVABILITY_INFRA_DIR ?=" in makefile
+    assert "validate --config=/etc/otel-collector/base.yaml" in makefile
     assert "sync-observability" not in makefile
     assert re.search(r"^core-up:.*", makefile, re.MULTILINE)

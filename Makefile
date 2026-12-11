@@ -4,7 +4,7 @@ VENV ?= .venv
 COMPOSE ?= docker compose $(if $(wildcard .env),--env-file .env) -f dev/docker-compose.yml
 OBSERVABILITY_PROJECT ?= testpress-observability
 OBSERVABILITY_INFRA_REPO ?= git@github.com:testpress/observability-infra.git
-OBSERVABILITY_INFRA_REF ?= 5c3492fc13257f015f5fb9328bfd82d81309810e
+OBSERVABILITY_INFRA_REF ?= 340595762163418dc8d6bf94a60c4106b0d68487
 OBSERVABILITY_INFRA_DIR ?=
 OBSERVABILITY_COMPOSE_FILE ?= $(if $(OBSERVABILITY_INFRA_DIR),$(abspath $(OBSERVABILITY_INFRA_DIR))/compose.local.yaml,$(OBSERVABILITY_INFRA_REPO)#$(OBSERVABILITY_INFRA_REF):compose.local.yaml)
 OBSERVABILITY_COMPOSE ?= OBSERVABILITY_COMPOSE_FILE="$(OBSERVABILITY_COMPOSE_FILE)" docker compose $(if $(wildcard .env),--env-file .env) -p $(OBSERVABILITY_PROJECT) -f dev/observability-compose.yml
@@ -45,7 +45,7 @@ check-config: ## Validate both local Compose configurations
 	$(COMPOSE) config --quiet
 
 check-collector-config: ## Validate shared Collector YAML with the pinned local image
-	$(OBSERVABILITY_COMPOSE) run --rm --no-deps otel-collector validate --config=/etc/otelcol-contrib/config.yaml
+	$(OBSERVABILITY_COMPOSE) run --rm --no-deps otel-collector validate --config=/etc/otel-collector/base.yaml
 
 core-up: ## Start the shared observability stack (testpress-observability)
 	$(OBSERVABILITY_COMPOSE) up --no-build -d --wait --wait-timeout 180

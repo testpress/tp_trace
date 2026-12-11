@@ -25,13 +25,13 @@ def _all_targets(dashboard):
 def _collector_config_path() -> Optional[Path]:
     override = os.getenv("OBSERVABILITY_INFRA_DIR")
     if override:
-        candidate = Path(override).expanduser() / "config/otel-collector-local.yaml"
+        candidate = Path(override).expanduser() / "collector/base.yaml"
         if candidate.exists():
             return candidate
     compose_text = (ROOT / "dev/observability-compose.yml").read_text()
     match = re.search(r"#([0-9a-f]{40}):compose\.local\.yaml", compose_text)
     if match:
-        cached = Path.home() / ".cache/docker-compose" / match.group(1) / "config/otel-collector-local.yaml"
+        cached = Path.home() / ".cache/docker-compose" / match.group(1) / "collector/base.yaml"
         if cached.exists():
             return cached
     return None
@@ -262,7 +262,7 @@ def test_shared_delta_pipeline_preserves_worker_streams():
     # Read native Collector environment fallbacks; validate actual expansion with
     # the pinned Collector binary in the explicit configuration check.
     text = _load_collector_config_text()
-    text = re.sub(r"\$\{env:[A-Z_]+(?::-([^}]*))?\}", lambda match: match.group(1) or "test", text)
+    text = re.sub(r"\$\{env:[A-Z0-9_]+(?::-([^}]*))?\}", lambda match: match.group(1) or "test", text)
     cfg = yaml.safe_load(text)
     processors = cfg["service"]["pipelines"]["metrics"]["processors"]
     assert processors.index("memory_limiter") < processors.index("deltatocumulative") < processors.index("batch")

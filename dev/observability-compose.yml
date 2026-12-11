@@ -1,5 +1,5 @@
 include:
-  - path: ${OBSERVABILITY_COMPOSE_FILE:-git@github.com:testpress/observability-infra.git#5c3492fc13257f015f5fb9328bfd82d81309810e:compose.local.yaml}
+  - path: ${OBSERVABILITY_COMPOSE_FILE:-git@github.com:testpress/observability-infra.git#340595762163418dc8d6bf94a60c4106b0d68487:compose.local.yaml}
 
 services:
   grafana:

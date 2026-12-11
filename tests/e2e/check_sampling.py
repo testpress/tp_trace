@@ -20,14 +20,14 @@ from smoke import eventually, request
 def _find_collector_config() -> Optional[Path]:
     override = os.getenv("OBSERVABILITY_INFRA_DIR")
     if override:
-        candidate = Path(override).expanduser() / "config" / "otel-collector-local.yaml"
+        candidate = Path(override).expanduser() / "collector" / "base.yaml"
         if candidate.exists():
             return candidate
     compose_file = Path(__file__).resolve().parents[2] / "dev" / "observability-compose.yml"
     if compose_file.exists():
         match = re.search(r"#([0-9a-f]{40}):compose\.local\.yaml", compose_file.read_text())
         if match:
-            cached = Path.home() / ".cache" / "docker-compose" / match.group(1) / "config" / "otel-collector-local.yaml"
+            cached = Path.home() / ".cache" / "docker-compose" / match.group(1) / "collector" / "base.yaml"
             if cached.exists():
                 return cached
     return None
