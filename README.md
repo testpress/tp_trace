@@ -34,19 +34,16 @@ tp_trace/
 From the repository root:
 
 ```bash
-# 1. Copy local environment defaults
-cp .env.example .env
-
-# 2. Set up host virtual environment and install development tools
-make install
-
-# 3. Validate local Compose and Collector configuration files
-make check-config
-make check-collector-config
-
-# 4. Build images and start the shared observability stack and sample app
-make rebuild
+test -f .env || cp .env.example .env
+make up
 ```
+
+On a fresh checkout, `make up` builds the image shared by the sample app and
+Celery worker. Later runs reuse it. Run `make rebuild` to explicitly rebuild
+the image after changing the Dockerfile or its dependencies.
+
+For host SDK development, run `make install`. To validate the stack
+configuration separately, run `make check-config` and `make check-collector-config`.
 
 > **Note:** Root Makefile targets manage the shared observability stack (`testpress-observability` via `dev/observability-compose.yml`) and the sample-app stack (`tp-trace-dev` via `dev/docker-compose.yml`). Run `make core-up` if you only need the observability backends for a host-run application. Set `OBSERVABILITY_INFRA_DIR=/path/to/observability-infra` to test against a local checkout instead of the pinned Git revision.
 

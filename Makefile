@@ -53,10 +53,10 @@ core-up: ## Start the shared observability stack (testpress-observability)
 core-down: ## Stop the shared observability stack, preserving data volumes
 	$(OBSERVABILITY_COMPOSE) down
 
-up: core-up ## Start the full local stack using existing images (no build)
-	$(COMPOSE) up --no-build -d --wait --wait-timeout 180
+up: core-up ## Start the full local stack, building the sample app image if missing
+	$(COMPOSE) up -d --wait --wait-timeout 180
 
-rebuild: core-up ## Build sample-app image and start the full local stack
+rebuild: core-up ## Rebuild the sample app image and start the full local stack
 	$(COMPOSE) up --build -d --wait --wait-timeout 180
 
 restart: ## Restart without building (SERVICE=sample-app or SERVICE=otel-collector)
