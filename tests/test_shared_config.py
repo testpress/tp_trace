@@ -56,7 +56,7 @@ def test_duplicate_backend_configs_and_sync_targets_are_removed():
     ):
         assert not (ROOT / path).exists(), path
     makefile = (ROOT / "Makefile").read_text()
-    assert f"OBSERVABILITY_INFRA_REF ?= {PINNED_REF}" in makefile
+    assert f"COLLECTOR_RELEASE_REF ?= {PINNED_REF}" in makefile
     assert "OBSERVABILITY_PROJECT ?= testpress-observability" in makefile
     assert "OBSERVABILITY_INFRA_DIR ?=" in makefile
     assert "validate --config=/etc/otel-collector/base.yaml" in makefile
