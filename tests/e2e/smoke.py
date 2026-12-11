@@ -60,10 +60,10 @@ def main():
     app = "http://{}:{}".format(os.getenv("SMOKE_APP_HOST", host), os.getenv("APP_PORT", "8002"))
     grafana = "http://{}:{}".format(os.getenv("SMOKE_GRAFANA_HOST", host), os.getenv("GRAFANA_PORT", "3001"))
     collector = "http://{}:{}".format(collector_host, os.getenv("OTLP_HTTP_PORT", "4318"))
-    prometheus = "http://{}:9090".format(os.getenv("SMOKE_PROMETHEUS_HOST", host))
-    tempo = "http://{}:3200".format(os.getenv("SMOKE_TEMPO_HOST", host))
+    prometheus = "http://{}:{}".format(os.getenv("SMOKE_PROMETHEUS_HOST", host), os.getenv("PROMETHEUS_PORT", "9090"))
+    tempo = "http://{}:{}".format(os.getenv("SMOKE_TEMPO_HOST", host), os.getenv("TEMPO_PORT", "3200"))
     for label, url in [
-        ("collector health", "http://{}:13133/".format(collector_host)),
+        ("collector health", "http://{}:{}/".format(collector_host, os.getenv("OTEL_HEALTH_PORT", "13133"))),
         ("Tempo readiness", tempo + "/ready"),
         ("Prometheus readiness", prometheus + "/-/ready"),
         ("Grafana database", grafana + "/api/health"),
@@ -136,6 +136,9 @@ def main():
                                     "startTimeUnixNano": str(now - 10000000),
                                     "endTimeUnixNano": str(now),
                                     "status": {"code": 1},
+                                    "attributes": [
+                                        {"key": "tp_trace.sampled", "value": {"boolValue": True}},
+                                    ],
                                 }
                             ],
                         }

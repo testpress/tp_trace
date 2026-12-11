@@ -10,7 +10,7 @@ services:
       POSTGRES_USER: django
       POSTGRES_PASSWORD: django
     ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:5433:5432"
+      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -97,7 +97,7 @@ services:
     container_name: tp-external-api
     restart: on-failure:5
     ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:8080:8080"
+      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${EXTERNAL_API_PORT:-8080}:8080"
     networks:
       tp-net:
         aliases:
@@ -173,121 +173,6 @@ services:
         aliases:
           - seaweedfs
 
-  tempo:
-    image: grafana/tempo:2.4.1
-    container_name: tp-tempo
-    restart: on-failure:5
-    command: ["-config.file=/etc/tempo/tempo.yaml"]
-    volumes:
-      - ./.observability-infra/config/tempo.yaml:/etc/tempo/tempo.yaml:ro
-      - tempo_data:/var/lib/tempo
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:3200:3200"
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:4327:4317"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q --tries=1 -O- http://localhost:3200/ready || exit 1"]
-      interval: 3s
-      timeout: 2s
-      retries: 10
-      start_period: 5s
-    networks:
-      tp-net:
-        aliases:
-          - tempo
-
-  otel-collector:
-    # Match the production role: individual-series expiry needs 0.153.0+.
-    image: otel/opentelemetry-collector-contrib:0.153.0
-    container_name: tp-otel-collector
-    restart: on-failure:5
-    environment:
-      GOMEMLIMIT: "1500MiB"
-      GOGC: "80"
-      OTEL_COLLECTOR_OTLP_GRPC_BIND: "0.0.0.0"
-      OTEL_COLLECTOR_OTLP_HTTP_BIND: "0.0.0.0"
-      OTEL_COLLECTOR_INTERNAL_METRICS_BIND: "0.0.0.0"
-      OTEL_COLLECTOR_HEALTH_BIND: "0.0.0.0"
-      OTEL_COLLECTOR_EXTENSIONS: "[health_check]"
-      OTEL_COLLECTOR_TEMPO_ENDPOINT: tempo:4317
-      OTEL_COLLECTOR_PROMETHEUS_REMOTE_WRITE_ENDPOINT: http://prometheus:9090/api/v1/write
-      OTEL_COLLECTOR_INSTANCE: dev-collector
-      OTEL_COLLECTOR_ALIAS: dev
-    command: ["--config=/etc/otelcol-contrib/config.yaml"]
-    volumes:
-      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
-    depends_on:
-      tempo:
-        condition: service_healthy
-      prometheus:
-        condition: service_healthy
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${OTLP_GRPC_PORT:-4317}:4317"
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${OTLP_HTTP_PORT:-4318}:4318"
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:8888:8888"
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:13133:13133"
-    networks:
-      tp-net:
-        aliases:
-          - collector
-          - otel-collector
-
-  prometheus:
-    image: prom/prometheus:v3.5.0
-    container_name: tp-prometheus
-    restart: on-failure:5
-    command:
-      - "--config.file=/etc/prometheus/prometheus.yaml"
-      - "--storage.tsdb.path=/prometheus"
-      - "--web.enable-remote-write-receiver"
-      - "--web.enable-lifecycle"
-    volumes:
-      - ./.observability-infra/config/prometheus-local.yaml:/etc/prometheus/prometheus.yaml:ro
-      - ./.observability-infra/config/prometheus-rules.yaml:/etc/prometheus/prometheus-rules.yaml:ro
-      - prometheus_data:/prometheus
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:9090:9090"
-    healthcheck:
-      # The collector's internal pipeline pushes to this endpoint. Starting the
-      # collector first makes the first remote-write hang until its 30s timeout
-      # and drop the batch, so wait for the receiver to be ready.
-      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/ready | grep -q Ready || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
-    networks:
-      tp-net:
-        aliases:
-          - prometheus
-
-  grafana:
-    image: grafana/grafana:13.2.3
-    container_name: tp-grafana
-    restart: on-failure:5
-    environment:
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
-      GF_AUTH_DISABLE_LOGIN_FORM: "true"
-      GF_SECURITY_ALLOW_EMBEDDING: "true"
-      GF_FEATURE_TOGGLES_ENABLE: traceqlEditor,tempoServiceMap
-      GF_PANELS_DISABLE_SANITIZE_HTML: "true"
-      GF_INSTALL_PLUGINS: marcusolsson-dynamictext-panel
-      GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: marcusolsson-dynamictext-panel
-    volumes:
-      - ../grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
-      - ../grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-      - ../grafana/dashboards:/etc/grafana/dashboards:ro
-      - grafana_data:/var/lib/grafana
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${GRAFANA_PORT:-3001}:3000"
-    depends_on:
-      - prometheus
-      - tempo
-    networks:
-      tp-net:
-        aliases:
-          - grafana
-
   sample-app:
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/', timeout=3)"]
@@ -341,12 +226,11 @@ services:
         condition: service_healthy
       external-api:
         condition: service_started
-      otel-collector:
-        condition: service_started
     networks:
       tp-net:
         aliases:
           - sample-app
+      observability-local:
 
   celery-worker:
     image: tp-trace-dev-sample-app:latest
@@ -389,17 +273,19 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      otel-collector:
-        condition: service_started
 
     networks:
       tp-net:
         aliases:
           - celery-worker
+      observability-local:
 
 networks:
   tp-net:
     name: tp-dev-net
+  observability-local:
+    external: true
+    name: observability-local
 
 volumes:
   postgres_data:
@@ -407,7 +293,4 @@ volumes:
   slave2_data:
   slave3_data:
   seaweedfs_data:
-  tempo_data:
-  prometheus_data:
-  grafana_data:
   rabbitmq_data:

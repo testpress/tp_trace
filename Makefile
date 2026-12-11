@@ -2,13 +2,19 @@
 PYTHON ?= python3
 VENV ?= .venv
 COMPOSE ?= docker compose $(if $(wildcard .env),--env-file .env) -f dev/docker-compose.yml
+OBSERVABILITY_PROJECT ?= testpress-observability
 OBSERVABILITY_INFRA_REPO ?= git@github.com:testpress/observability-infra.git
-OBSERVABILITY_INFRA_REF ?= main
+OBSERVABILITY_INFRA_REF ?= 5c3492fc13257f015f5fb9328bfd82d81309810e
+OBSERVABILITY_INFRA_DIR ?=
+OBSERVABILITY_COMPOSE_FILE ?= $(if $(OBSERVABILITY_INFRA_DIR),$(abspath $(OBSERVABILITY_INFRA_DIR))/compose.local.yaml,$(OBSERVABILITY_INFRA_REPO)#$(OBSERVABILITY_INFRA_REF):compose.local.yaml)
+OBSERVABILITY_COMPOSE ?= OBSERVABILITY_COMPOSE_FILE="$(OBSERVABILITY_COMPOSE_FILE)" docker compose $(if $(wildcard .env),--env-file .env) -p $(OBSERVABILITY_PROJECT) -f dev/observability-compose.yml
+OBSERVABILITY_SERVICES := otel-collector prometheus tempo grafana
+TARGET_COMPOSE = $(if $(filter $(SERVICE),$(OBSERVABILITY_SERVICES)),$(OBSERVABILITY_COMPOSE),$(COMPOSE))
 
-.PHONY: help install lint test pre-commit build check-config check-collector-config sync-observability up core-up rebuild restart down nuke logs ps smoke traffic
+.PHONY: help install lint format test pre-commit build check-config check-app-config check-collector-config up core-up core-down rebuild restart down nuke logs ps smoke traffic
 
 help: ## Show development commands
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 install: ## Create a virtualenv and install the SDK with development dependencies
 	$(PYTHON) -m venv $(VENV)
@@ -31,43 +37,53 @@ test: ## Run the SDK test suite (ARGS='-k name' to filter)
 build: ## Build wheel and source distribution
 	$(VENV)/bin/python -m build
 
-check-config: ## Validate the resolved local Compose configuration
+check-app-config: ## Validate the sample-app Compose configuration offline
+	$(COMPOSE) config --quiet
+
+check-config: ## Validate both local Compose configurations
+	$(OBSERVABILITY_COMPOSE) config --quiet
 	$(COMPOSE) config --quiet
 
 check-collector-config: ## Validate shared Collector YAML with the pinned local image
-	$(COMPOSE) run --rm --no-deps otel-collector validate --config=/etc/otelcol-contrib/config.yaml
+	$(OBSERVABILITY_COMPOSE) run --rm --no-deps otel-collector validate --config=/etc/otelcol-contrib/config.yaml
 
-sync-observability: ## Sync Tempo/Prometheus configs from testpress/observability-infra
-	@tmp=$$(mktemp -d); \
-	trap 'rm -rf "$$tmp"' EXIT; \
-	git clone --depth 1 --branch "$(OBSERVABILITY_INFRA_REF)" --filter=blob:none --sparse "$(OBSERVABILITY_INFRA_REPO)" "$$tmp" && \
-	git -C "$$tmp" sparse-checkout set config && \
-	mkdir -p dev/.observability-infra/config && \
-	cp -R "$$tmp/config/." dev/.observability-infra/config/ && \
-	echo "Synced config/ from $(OBSERVABILITY_INFRA_REPO) ($(OBSERVABILITY_INFRA_REF)) into dev/.observability-infra/config/"
+core-up: ## Start the shared observability stack (testpress-observability)
+	$(OBSERVABILITY_COMPOSE) up --no-build -d --wait --wait-timeout 180
 
-up: ## Start the local stack using existing images (no build)
+core-down: ## Stop the shared observability stack, preserving data volumes
+	$(OBSERVABILITY_COMPOSE) down
+
+up: core-up ## Start the full local stack using existing images (no build)
 	$(COMPOSE) up --no-build -d --wait --wait-timeout 180
 
-core-up: ## Start only core telemetry services (collector, prometheus, tempo)
-	$(COMPOSE) up --no-build -d --wait --wait-timeout 180 otel-collector prometheus tempo grafana
-
-rebuild: ## Build images and start the local stack after dependency or Dockerfile changes
+rebuild: core-up ## Build sample-app image and start the full local stack
 	$(COMPOSE) up --build -d --wait --wait-timeout 180
 
-restart: ## Restart without building (SERVICE=sample-app to select one)
-	$(COMPOSE) restart $(SERVICE)
+restart: ## Restart without building (SERVICE=sample-app or SERVICE=otel-collector)
+ifneq ($(strip $(SERVICE)),)
+	$(TARGET_COMPOSE) restart $(SERVICE)
+else
+	$(OBSERVABILITY_COMPOSE) restart
+	$(COMPOSE) restart
+endif
 
-down: ## Stop the local stack, preserving data volumes
+down: ## Stop the local stacks, preserving data volumes
 	$(COMPOSE) down
+	$(OBSERVABILITY_COMPOSE) down
 
-nuke: ## Stop the stack and delete all data volumes (full reset; data is unrecoverable)
+nuke: ## Stop the stacks and delete all data volumes (full reset; data is unrecoverable)
 	$(COMPOSE) down --volumes --remove-orphans
+	$(OBSERVABILITY_COMPOSE) down --volumes --remove-orphans
 
-logs: ## Follow stack logs (SERVICE=sample-app to filter)
-	$(COMPOSE) logs -f $(SERVICE)
+logs: ## Follow stack logs (SERVICE=sample-app or SERVICE=otel-collector)
+ifneq ($(strip $(SERVICE)),)
+	$(TARGET_COMPOSE) logs -f $(SERVICE)
+else
+	@trap 'kill 0' INT TERM EXIT; $(OBSERVABILITY_COMPOSE) logs -f & $(COMPOSE) logs -f & wait
+endif
 
 ps: ## Show stack status
+	$(OBSERVABILITY_COMPOSE) ps
 	$(COMPOSE) ps
 
 smoke: ## Verify host ingestion, storage, app dependencies, and Grafana

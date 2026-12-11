@@ -1,42 +1,63 @@
-"""Ensure local entry points consume the canonical configs."""
+"""Ensure local development consumes the shared observability-infra stack."""
 
 from pathlib import Path
+import re
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+PINNED_REF = "5c3492fc13257f015f5fb9328bfd82d81309810e"
 
 
 def _yaml(name):
     return yaml.safe_load((ROOT / name).read_text())
 
 
-def test_local_services_mount_config_files():
-    local = _yaml("dev/docker-compose.yml")["services"]
-    for service, target, source in (
-        (local["tempo"], "/etc/tempo/tempo.yaml", "./.observability-infra/config/tempo.yaml"),
-        (local["prometheus"], "/etc/prometheus/prometheus.yaml", "./.observability-infra/config/prometheus-local.yaml"),
-        (local["otel-collector"], "/etc/otelcol-contrib/config.yaml", "./otel-collector.yaml"),
+def test_app_compose_connects_to_shared_observability_network():
+    compose = _yaml("dev/docker-compose.yml")
+    services = compose["services"]
+    for removed in ("tempo", "prometheus", "grafana", "otel-collector"):
+        assert removed not in services
+    assert compose["networks"]["observability-local"] == {
+        "external": True,
+        "name": "observability-local",
+    }
+    for app_service in ("sample-app", "celery-worker"):
+        assert "observability-local" in services[app_service]["networks"]
+        assert "otel-collector" not in services[app_service].get("depends_on", {})
+        assert services[app_service]["environment"]["TP_TRACE_ENDPOINT"] == (
+            "${TP_TRACE_ENDPOINT:-http://otel-collector:4318}"
+        )
+
+
+def test_observability_compose_pins_shared_stack_and_mounts_tp_trace_dashboards():
+    obs = _yaml("dev/observability-compose.yml")
+    assert obs["include"] == [
+        {
+            "path": (
+                "${OBSERVABILITY_COMPOSE_FILE:-"
+                f"git@github.com:testpress/observability-infra.git#{PINNED_REF}:compose.local.yaml"
+                "}"
+            )
+        }
+    ]
+    grafana_volumes = obs["services"]["grafana"]["volumes"]
+    assert "../grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning/dashboards/tp-trace-dashboards.yaml:ro" in grafana_volumes
+    assert "../grafana/dashboards:/etc/grafana/dashboards:ro" in grafana_volumes
+
+
+def test_duplicate_backend_configs_and_sync_targets_are_removed():
+    for path in (
+        "dev/otel-collector.yaml",
+        "dev/otel-collector",
+        "dev/tempo",
+        "dev/prometheus",
+        "dev/.observability-infra",
     ):
-        assert source + ":" + target + ":ro" in service["volumes"]
-
-
-def test_local_collector_only_overrides_expected_environment():
-    env = _yaml("dev/docker-compose.yml")["services"]["otel-collector"]["environment"]
-    allowed = {"GOMEMLIMIT", "GOGC", "OTEL_COLLECTOR_INSTANCE", "OTEL_COLLECTOR_ALIAS", "OTEL_COLLECTOR_EXTENSIONS"}
-    assert all(key in allowed or key.endswith(("_BIND", "_ENDPOINT")) for key in env)
-    assert not (ROOT / "dev/otel-collector").exists()
-    assert not (ROOT / "dev/tempo").exists()
-    assert not (ROOT / "dev/prometheus").exists()
-
-
-def test_health_listener_is_disabled_by_default_and_enabled_locally():
-    config = _yaml("dev/otel-collector.yaml")
-    assert config["service"]["extensions"] == "${env:OTEL_COLLECTOR_EXTENSIONS:-[]}"
-    local = _yaml("dev/docker-compose.yml")["services"]["otel-collector"]["environment"]
-    assert yaml.safe_load(local["OTEL_COLLECTOR_EXTENSIONS"]) == ["health_check"]
-
-
-def test_local_tempo_publishes_grpc_port_for_vm_collectors():
-    local = _yaml("dev/docker-compose.yml")["services"]["tempo"]
-    assert "${DEV_BIND_ADDRESS:-0.0.0.0}:4327:4317" in local["ports"]
+        assert not (ROOT / path).exists(), path
+    makefile = (ROOT / "Makefile").read_text()
+    assert f"OBSERVABILITY_INFRA_REF ?= {PINNED_REF}" in makefile
+    assert "OBSERVABILITY_PROJECT ?= testpress-observability" in makefile
+    assert "OBSERVABILITY_INFRA_DIR ?=" in makefile
+    assert "sync-observability" not in makefile
+    assert re.search(r"^core-up:.*", makefile, re.MULTILINE)
