@@ -1,9 +1,9 @@
 """The live smoke probe must send and retrieve evidence from the selected stack."""
 
+from contextlib import nullcontext
 import importlib.util
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -16,7 +16,7 @@ _spec.loader.exec_module(probe)
 
 @pytest.mark.parametrize("override", [False, True])
 def test_smoke_routes_ingestion_storage_and_dependencies_to_selected_hosts(monkeypatch, override):
-    services = ("APP", "GRAFANA", "COLLECTOR", "PROMETHEUS", "TEMPO", "REDIS", "SEAWEEDFS")
+    services = ("APP", "GRAFANA", "COLLECTOR", "PROMETHEUS", "TEMPO", "SEAWEEDFS")
     monkeypatch.setenv("SMOKE_HOST", "shared-stack")
     hosts = {}
     for service in services:
@@ -25,7 +25,7 @@ def test_smoke_routes_ingestion_storage_and_dependencies_to_selected_hosts(monke
         hosts[service] = service.lower() + ".dev" if override else "shared-stack"
         if override:
             monkeypatch.setenv(name, hosts[service])
-    for name in ("APP_PORT", "GRAFANA_PORT", "OTLP_HTTP_PORT", "OTLP_GRPC_PORT", "REDIS_PORT", "SEAWEEDFS_PORT"):
+    for name in ("APP_PORT", "GRAFANA_PORT", "OTLP_HTTP_PORT", "OTLP_GRPC_PORT", "SEAWEEDFS_PORT"):
         monkeypatch.delenv(name, raising=False)
 
     urls = []
@@ -63,12 +63,10 @@ def test_smoke_routes_ingestion_storage_and_dependencies_to_selected_hosts(monke
 
     monkeypatch.setattr(probe, "request", request)
     addresses = []
-    connection = MagicMock()
-    connection.__enter__.return_value.recv.return_value = b"+PONG\r\n"
 
     def connect(address, timeout):
         addresses.append(address)
-        return connection
+        return nullcontext()
 
     monkeypatch.setattr(probe.socket, "create_connection", connect)
     probe.main()
@@ -78,5 +76,5 @@ def test_smoke_routes_ingestion_storage_and_dependencies_to_selected_hosts(monke
         assert targets
         assert {target.hostname for target in targets} == {hosts[service]}
     assert "http://{}:13133/".format(hosts["COLLECTOR"]) in urls
-    assert addresses == [(hosts["COLLECTOR"], 4317), (hosts["REDIS"], 6379), (hosts["SEAWEEDFS"], 9002)]
+    assert addresses == [(hosts["COLLECTOR"], 4317), (hosts["SEAWEEDFS"], 9002)]
     assert len(calls_queries) == 2

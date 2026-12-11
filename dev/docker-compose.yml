@@ -9,8 +9,6 @@ services:
       POSTGRES_DB: django_otel
       POSTGRES_USER: django
       POSTGRES_PASSWORD: django
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -31,8 +29,6 @@ services:
       POSTGRES_DB: django_otel_slave1
       POSTGRES_USER: django
       POSTGRES_PASSWORD: django
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:5434:5432"
     volumes:
       - slave1_data:/var/lib/postgresql/data
     healthcheck:
@@ -54,8 +50,6 @@ services:
       POSTGRES_DB: django_otel_slave2
       POSTGRES_USER: django
       POSTGRES_PASSWORD: django
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:5435:5432"
     volumes:
       - slave2_data:/var/lib/postgresql/data
     healthcheck:
@@ -77,8 +71,6 @@ services:
       POSTGRES_DB: django_otel_slave3
       POSTGRES_USER: django
       POSTGRES_PASSWORD: django
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:5436:5432"
     volumes:
       - slave3_data:/var/lib/postgresql/data
     healthcheck:
@@ -96,8 +88,6 @@ services:
     image: mccutchen/go-httpbin:v2.14.0
     container_name: tp-external-api
     restart: on-failure:5
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${EXTERNAL_API_PORT:-8080}:8080"
     networks:
       tp-net:
         aliases:
@@ -105,8 +95,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "${DEV_BIND_ADDRESS:-0.0.0.0}:${REDIS_PORT:-6379}:6379"
     container_name: tp-redis
     restart: on-failure:5
     healthcheck:

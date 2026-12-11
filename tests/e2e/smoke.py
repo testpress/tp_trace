@@ -2,7 +2,7 @@
 
 SMOKE_HOST defaults to localhost. SMOKE_APP_HOST, SMOKE_GRAFANA_HOST,
 SMOKE_COLLECTOR_HOST, SMOKE_PROMETHEUS_HOST, SMOKE_TEMPO_HOST,
-SMOKE_REDIS_HOST, and SMOKE_SEAWEEDFS_HOST override it for individual services.
+and SMOKE_SEAWEEDFS_HOST override it for individual services.
 When targeting containers directly, set APP_PORT=8000, GRAFANA_PORT=3000,
 and SEAWEEDFS_PORT=9000 instead of their default published host ports.
 """
@@ -55,7 +55,6 @@ def main():
     # Published ports can belong to another local stack or VM. Allow each
     # service to be addressed directly without changing the shared host default.
     collector_host = os.getenv("SMOKE_COLLECTOR_HOST", host)
-    redis_host = os.getenv("SMOKE_REDIS_HOST", host)
     seaweedfs_host = os.getenv("SMOKE_SEAWEEDFS_HOST", host)
     app = "http://{}:{}".format(os.getenv("SMOKE_APP_HOST", host), os.getenv("APP_PORT", "8002"))
     grafana = "http://{}:{}".format(os.getenv("SMOKE_GRAFANA_HOST", host), os.getenv("GRAFANA_PORT", "3001"))
@@ -71,10 +70,6 @@ def main():
         eventually(label, lambda url=url: bool(request(url)))
     with socket.create_connection((collector_host, int(os.getenv("OTLP_GRPC_PORT", "4317"))), timeout=5):
         print("PASS OTLP gRPC port reachable", flush=True)
-    with socket.create_connection((redis_host, int(os.getenv("REDIS_PORT", "6379"))), timeout=5) as conn:
-        conn.sendall(b"*1\r\n$4\r\nPING\r\n")
-        assert conn.recv(128).startswith(b"+PONG"), "Redis PING failed"
-    print("PASS host Redis PING", flush=True)
     seaweedfs_port = int(os.getenv("SEAWEEDFS_PORT", "9002"))
     with socket.create_connection((seaweedfs_host, seaweedfs_port), timeout=5):
         print("PASS host SeaweedFS S3 port reachable", flush=True)
