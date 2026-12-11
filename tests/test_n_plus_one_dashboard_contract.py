@@ -46,42 +46,42 @@ def _load_collector_config_text() -> str:
 
 def test_n_plus_one_detail_has_live_metric_and_tempo_evidence():
     dashboard = _load("Supporting Dashboards/n_plus_one_detail.json")
-    targets = list(_all_targets(dashboard))
-    prometheus = [t[1] for t in targets if "apm_repeated_query_affected_requests_total" in t[1].get("expr", "")]
-    tempo = [t[1] for t in targets if t[1].get("queryType") == "traceql"]
+    panels = {p.get("id"): p for p in dashboard["panels"]}
 
-    assert prometheus
-    assert tempo
-    affected_panel = next(p for p in dashboard["panels"] if p["title"] == "Affected Requests")
-    assert affected_panel["datasource"]["type"] == "prometheus"
-    assert "apm_repeated_query_affected_requests_total" in affected_panel["targets"][0]["expr"]
+    total_panel = panels[10]
+    assert total_panel["title"] == "Total Requests"
+    assert total_panel["datasource"]["type"] == "prometheus"
+    assert "apm_calls_total" in total_panel["targets"][0]["expr"]
 
-    problem = next(p for p in dashboard["panels"] if p["title"] == "Problem")
-    trace_query = problem["targets"][0]["query"]
-    assert "span.n_plus_one.dominant_query" in trace_query
-    assert "span.n_plus_one.dominant_count" in trace_query
+    matched_panel = panels[11]
+    assert matched_panel["title"] == "Sampled Traces Matched"
+    assert matched_panel["datasource"]["type"] == "tempo"
+    assert matched_panel["targets"][0]["tableType"] == "traces"
+    assert "by(span.db.query.text)" in matched_panel["targets"][0]["query"]
+    assert "count() >= 15" in matched_panel["targets"][0]["query"]
+
+    for pid in (12, 20):
+        panel = panels[pid]
+        assert panel["datasource"] == {"type": "datasource", "uid": "-- Dashboard --"}
+        assert panel["targets"][0]["panelId"] == 30
+        assert panel["targets"][0]["withTransforms"] is False
+
+    traces_panel = panels[30]
+    assert traces_panel["datasource"]["type"] == "tempo"
+    trace_query = traces_panel["targets"][0]["query"]
     for predicate in (
         'resource.project_name =~ "${project:regex}"',
         'resource.cluster_name =~ "${cluster:regex}"',
-        "span.repeated_query.detected = true",
-        'span.http.method =~ "${method:regex}"',
-        'span.http.route_template = "${route:raw}"',
+        'span.db.system = "postgresql"',
+        'span.db.operation != "SET"',
+        'span.db.query.text != ""',
+        'span.django.route =~ "${route}"',
+        "by(span.db.query.text)",
+        "count() >= 15",
+        "select(span.db.query.text, span.django.route, span.institute, span.db.operation)",
     ):
         assert predicate in trace_query
-
-    assert "${method:regex}" in prometheus[0]["expr"]
-    assert "${route:raw}" in prometheus[0]["expr"]
-    # Grafana regex formatter escapes route slashes as \/; PromQL rejects
-    # that escape inside a quoted matcher.
-    assert all('http_route="${route:raw}"' in t["expr"] for t in prometheus)
-    assert all("${route:regex}" not in t["expr"] for t in prometheus)
-
-    # Ensure rate query calculates percentage safely
-    rate_panel = next(p for p in dashboard["panels"] if p.get("title") == "Affected Rate")
-    rate_query = rate_panel["targets"][0]["expr"]
-    assert 'calls_total{metric_source="tp_trace_sdk"' not in rate_query
-    assert "apm_calls_total" in rate_query
-    assert "100 *" in rate_query
+    assert "${route:regex}" not in trace_query
 
 
 def test_operational_issue_link_passes_method_and_route_separately():
@@ -109,20 +109,40 @@ def test_dynamic_issue_cards_pass_route_and_method_independently():
         assert "var-operation={{http_method}}%20{{http_route}}" not in content
 
 
-def test_n_plus_one_targets_use_primary_metric():
-    dashboards = [
-        _load("Supporting Dashboards/operational_issues.json"),
-        _load("service_catalog.json"),
-        _load("Supporting Dashboards/n_plus_one_detail.json"),
-    ]
-    n1_targets = [
-        t
-        for d in dashboards
-        for _, t in _all_targets(d)
-        if "apm_repeated_query_affected_requests_total" in t.get("expr", "")
-    ]
-    assert n1_targets
-    assert all("apm_n_plus_one_total" not in t["expr"] for t in n1_targets)
+def test_repeated_query_dashboards_use_mixed_tempo_and_drop_removed_metrics():
+    dashboards = {
+        "operational": _load("Supporting Dashboards/operational_issues.json"),
+        "catalog": _load("service_catalog.json"),
+        "detail": _load("Supporting Dashboards/n_plus_one_detail.json"),
+    }
+    for d in dashboards.values():
+        for _, t in _all_targets(d):
+            expr = t.get("expr", "")
+            assert "apm_repeated_query_affected_requests_total" not in expr
+            assert "apm_n_plus_one_total" not in expr
+        for var in d.get("templating", {}).get("list", []):
+            assert "apm_repeated_query_affected_requests_total" not in str(var.get("query", ""))
+            assert "apm_repeated_query_affected_requests_total" not in str(var.get("definition", ""))
+
+    for name, pid in (("catalog", 160), ("operational", 20)):
+        panel = next(p for p in dashboards[name]["panels"] if p.get("id") == pid)
+        assert panel["datasource"] == {"type": "datasource", "uid": "-- Mixed --"}
+        assert panel["transformations"] == [{"id": "concatenate", "options": {"frameNameMode": "drop"}}]
+        h_target = next(t for t in panel["targets"] if t.get("refId") == "H")
+        assert h_target["datasource"]["type"] == "tempo"
+        assert h_target["queryType"] == "traceql"
+        assert "by(span.db.query.text)" in h_target["query"]
+        assert "count() >= 15" in h_target["query"]
+        helpers = panel["options"]["helpers"]
+        assert "dedupeIssues" in helpers
+        assert "normalizeRowKeys" in helpers
+        assert "row.http_method || '$__all'" in helpers
+
+    warning_panel = next(p for p in dashboards["operational"]["panels"] if p.get("id") == 12)
+    assert warning_panel["datasource"] == {"type": "datasource", "uid": "-- Dashboard --"}
+    assert warning_panel["targets"][0]["panelId"] == 20
+    assert warning_panel["targets"][0]["withTransforms"] is True
+    assert "countWarnings" in warning_panel["options"]["helpers"]
 
 
 def test_service_catalog_django_queries_use_server_span_kind():
@@ -288,20 +308,7 @@ def test_n_plus_one_detail_handles_flat_new_series_for_apm_calls(tmp_path):
     expr_p10 = re.sub(r"\$\{[^}]+\}", ".*", p10["targets"][0]["expr"]).replace("$__range", "1h")
     expr_p10 = expr_p10.replace('http_route=".*"', 'http_route="/new-route/"')
 
-    p12 = next(p for p in dashboard["panels"] if p["id"] == 12)
-    expr_p12 = re.sub(r"\$\{[^}]+\}", ".*", p12["targets"][0]["expr"]).replace("$__range", "1h")
-    expr_p12 = expr_p12.replace('http_route=".*"', 'http_route="/new-route/"')
-
     series = [
-        {
-            "series": (
-                'apm_repeated_query_affected_requests_total{metric_source="tp_trace_sdk",'
-                'worker_id="w1",instance="i1",institute="demo",project_name="test",'
-                'cluster_name="dev",normalized_service="django",http_method="GET",'
-                'http_route="/new-route/"}'
-            ),
-            "values": "10x30",
-        },
         {
             "series": (
                 'apm_calls_total{instance="i1",institute="demo",project_name="test",'
@@ -312,8 +319,7 @@ def test_n_plus_one_detail_handles_flat_new_series_for_apm_calls(tmp_path):
         },
     ]
 
-    evaluate(tmp_path, expr_p10, [series[1]], [{"labels": "{}", "value": 10}])
-    evaluate(tmp_path, expr_p12, series, [{"labels": "{}", "value": 100}])
+    evaluate(tmp_path, expr_p10, series, [{"labels": "{}", "value": 10}])
 
 
 def test_collector_red_queries_do_not_require_removed_sdk_labels_or_scopes():
@@ -377,16 +383,14 @@ def test_celery_dashboard_lists_execution_metrics_and_focuses_selected_span():
     )
 
 
-def test_detail_route_options_use_positive_affected_counts():
+def test_detail_route_options_use_apm_calls_total():
     dashboard = _load("Supporting Dashboards/n_plus_one_detail.json")
     variables = {variable["name"]: variable for variable in dashboard["templating"]["list"]}
-    affected = next(panel for panel in dashboard["panels"] if panel["title"] == "Affected Requests")
-    expr = affected["targets"][0]["expr"]
-    grouped = expr.rsplit(" or vector(0)", 1)[0].replace("sum(", "sum by (http_route) (", 1)
-    grouped = grouped.replace('http_route="${route:raw}"', 'http_route!=""')
-    assert variables["route"]["query"] == f"query_result({grouped} > 0)"
+    assert "apm_calls_total" in variables["route"]["query"]
+    assert variables["route"]["includeAll"] is True
+    assert variables["route"]["allValue"] == ".*"
     assert variables["route"]["refresh"] == 2
-    assert "${route:" not in variables["method"]["query"]
+    assert "${route" not in variables["method"]["query"]
 
 
 def test_operational_issue_endpoint_queries_apply_route_and_method():
@@ -401,15 +405,12 @@ def test_operational_issue_endpoint_queries_apply_route_and_method():
             assert 'http_method=~"${method:regex}"' in expr
 
 
-def test_operational_repeated_query_counts_match_drilldown_window():
+def test_operational_repeated_query_threshold_matches_detail_dashboard():
     detail = _load("Supporting Dashboards/n_plus_one_detail.json")
-    affected = next(panel for panel in detail["panels"] if panel["title"] == "Affected Requests")
-    expr = affected["targets"][0]["expr"].rsplit(" or vector(0)", 1)[0]
-    grouped = expr.replace("sum(", "sum by (project_name, cluster_name, http_route, http_method) (", 1)
-    grouped = grouped.replace('http_route="${route:raw}"', 'http_route=~`${route:regex}`, http_route!=""')
+    detail_traces = next(panel for panel in detail["panels"] if panel["id"] == 30)
+    assert "count() >= 15" in detail_traces["targets"][0]["query"]
 
     overview = _load("Supporting Dashboards/operational_issues.json")
-    targets = [target for _, target in _all_targets(overview)
-               if "apm_repeated_query_affected_requests_total" in target["expr"]]
-    assert len(targets) == 2
-    assert all(f"{grouped} > 0" in target["expr"] for target in targets)
+    issues_panel = next(panel for panel in overview["panels"] if panel["id"] == 20)
+    h_target = next(t for t in issues_panel["targets"] if t.get("refId") == "H")
+    assert "count() >= 15" in h_target["query"]

@@ -85,10 +85,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "type": "tempo",
+        "uid": "${DS_TEMPO}"
       },
-      "description": "Estimated requests flagged by the SDK for repeated SQL in the selected time range. This Prometheus count is independent of Tempo trace sampling.",
+      "description": "Number of retained Tempo traces (up to 200) with >= 15 repetitions of the same PostgreSQL query shape.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -127,9 +127,9 @@
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
-            "lastNotNull"
+            "count"
           ],
-          "fields": "",
+          "fields": "/^(traceID|traceId|TraceID|Trace ID)$/",
           "values": false
         },
         "textMode": "auto"
@@ -138,31 +138,31 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "type": "tempo",
+            "uid": "${DS_TEMPO}"
           },
-          "editorMode": "code",
-          "expr": "round(sum((last_over_time(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route=\"${route:raw}\"}[$__range]) and (resets(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route=\"${route:raw}\"}[$__range]) == 0) unless (apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route=\"${route:raw}\"} offset $__range)) or increase(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route=\"${route:raw}\"}[$__range]))) or vector(0)",
-          "instant": true,
-          "range": false,
-          "refId": "A"
+          "limit": 200,
+          "query": "{ resource.project_name =~ \"${project:regex}\" && resource.cluster_name =~ \"${cluster:regex}\" && span.db.system = \"postgresql\" && span.db.operation != \"SET\" && span.db.query.text != \"\" && span.django.route =~ \"${route}\" } | by(span.db.query.text) | count() >= 15",
+          "queryType": "traceql",
+          "refId": "A",
+          "tableType": "traces"
         }
       ],
-      "title": "Affected Requests",
+      "title": "Sampled Traces Matched",
       "type": "stat"
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "type": "datasource",
+        "uid": "-- Dashboard --"
       },
-      "description": "Percentage of requests on this endpoint affected by repeated queries. Counts include the first export of new worker series. Counter-based window totals are estimates.",
+      "description": "Highest number of times a single PostgreSQL query shape repeated within a retained Tempo trace.",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
-          "decimals": 1,
+          "decimals": 0,
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
@@ -181,7 +181,7 @@
               }
             ]
           },
-          "unit": "percent"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -199,9 +199,9 @@
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
-            "lastNotNull"
+            "max"
           ],
-          "fields": "",
+          "fields": "/^count\\(\\)$/",
           "values": false
         },
         "textMode": "auto"
@@ -210,23 +210,21 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "type": "datasource",
+            "uid": "-- Dashboard --"
           },
-          "editorMode": "code",
-          "expr": "100 * (sum((last_over_time(apm_repeated_query_affected_requests_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",metric_source=\"tp_trace_sdk\",normalized_service=\"django\",project_name=~\"${project:regex}\",worker_id!=\"\"}[$__range]) and (resets(apm_repeated_query_affected_requests_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",metric_source=\"tp_trace_sdk\",normalized_service=\"django\",project_name=~\"${project:regex}\",worker_id!=\"\"}[$__range]) == 0) unless (apm_repeated_query_affected_requests_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",metric_source=\"tp_trace_sdk\",normalized_service=\"django\",project_name=~\"${project:regex}\",worker_id!=\"\"} offset $__range)) or increase(apm_repeated_query_affected_requests_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",metric_source=\"tp_trace_sdk\",normalized_service=\"django\",project_name=~\"${project:regex}\",worker_id!=\"\"}[$__range])) or vector(0)) / clamp_min(sum((last_over_time(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",normalized_service=\"django\",project_name=~\"${project:regex}\",span_kind=\"SPAN_KIND_SERVER\"}[$__range]) and (resets(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",normalized_service=\"django\",project_name=~\"${project:regex}\",span_kind=\"SPAN_KIND_SERVER\"}[$__range]) == 0) unless (apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",normalized_service=\"django\",project_name=~\"${project:regex}\",span_kind=\"SPAN_KIND_SERVER\"} offset $__range)) or increase(apm_calls_total{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,http_method=~\"${method:regex}\",http_route=\"${route:raw}\",instance!=\"\",normalized_service=\"django\",project_name=~\"${project:regex}\",span_kind=\"SPAN_KIND_SERVER\"}[$__range])), 1)",
-          "instant": true,
-          "range": false,
-          "refId": "A"
+          "panelId": 30,
+          "refId": "A",
+          "withTransforms": false
         }
       ],
-      "title": "Affected Rate",
+      "title": "Max Repeated Runs (Sampled)",
       "type": "stat"
     },
     {
       "datasource": {
-        "type": "tempo",
-        "uid": "${DS_TEMPO}"
+        "type": "datasource",
+        "uid": "-- Dashboard --"
       },
       "description": "Normalized SQL and its per-request execution count from a flagged request span in Tempo.\n\nTrace data is not filtered by Server; it follows the project, cluster and other trace filters.",
       "gridPos": {
@@ -258,14 +256,12 @@
       "targets": [
         {
           "datasource": {
-            "type": "tempo",
-            "uid": "${DS_TEMPO}"
+            "type": "datasource",
+            "uid": "-- Dashboard --"
           },
-          "limit": 1,
-          "query": "{ resource.project_name =~ \"${project:regex}\" && resource.cluster_name =~ \"${cluster:regex}\" && (span.repeated_query.detected = true || span.n_plus_one.detected = true) && span.http.method =~ \"${method:regex}\" && span.http.route_template = \"${route:raw}\" } | select(span.n_plus_one.dominant_query, span.n_plus_one.dominant_count, span.django.view, span.http.route_template, span.http.method, span.normalized.service)",
-          "queryType": "traceql",
+          "panelId": 30,
           "refId": "A",
-          "tableType": "spans"
+          "withTransforms": false
         }
       ],
       "title": "Problem",
@@ -292,12 +288,13 @@
               "traceService": true
             },
             "renameByName": {
-              "django.view": "parent_span",
-              "http.method": "method",
-              "http.route_template": "route",
-              "n_plus_one.dominant_count": "repeat_count",
-              "n_plus_one.dominant_query": "query",
-              "normalized.service": "service"
+              "count()": "repeat_count",
+              "db.query.text": "query",
+              "span.db.query.text": "query",
+              "django.route": "route",
+              "span.django.route": "route",
+              "institute": "institute",
+              "span.institute": "institute"
             }
           }
         }
@@ -511,7 +508,7 @@
             "uid": "${DS_TEMPO}"
           },
           "limit": 10,
-          "query": "{ resource.project_name =~ \"${project:regex}\" && resource.cluster_name =~ \"${cluster:regex}\" && span.repeated_query.detected = true && span.http.method =~ \"${method:regex}\" && span.http.route_template = \"${route:raw}\" } | select(span.n_plus_one.dominant_query, span.institute, span.n_plus_one.dominant_count, span.db.query_count, span.http.status_code)",
+          "query": "{ resource.project_name =~ \"${project:regex}\" && resource.cluster_name =~ \"${cluster:regex}\" && span.db.system = \"postgresql\" && span.db.operation != \"SET\" && span.db.query.text != \"\" && span.django.route =~ \"${route}\" } | by(span.db.query.text) | count() >= 15 | select(span.db.query.text, span.django.route, span.institute, span.db.operation)",
           "queryType": "traceql",
           "refId": "A",
           "tableType": "spans"
@@ -596,17 +593,14 @@
               "TraceID": "Trace ID (Flamegraph Waterfall)",
               "time": "Start time",
               "startTime": "Start time",
-              "span.institute": "Institute",
-              "institute": "Institute",
               "duration": "Duration",
-              "span.n_plus_one.dominant_count": "Repeated Runs",
-              "n_plus_one.dominant_count": "Repeated Runs",
-              "span.db.query_count": "Total Queries",
-              "db.query_count": "Total Queries",
-              "span.http.status_code": "Status",
-              "http.status_code": "Status",
-              "span.n_plus_one.dominant_query": "Repeated SQL",
-              "n_plus_one.dominant_query": "Repeated SQL"
+              "count()": "Repeated Runs",
+              "django.route": "Route",
+              "span.django.route": "Route",
+              "institute": "Institute",
+              "span.institute": "Institute",
+              "db.query.text": "Repeated SQL",
+              "span.db.query.text": "Repeated SQL"
             }
           }
         }
@@ -675,14 +669,14 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values(apm_repeated_query_affected_requests_total{}, project_name)",
+        "definition": "label_values(apm_calls_total{}, project_name)",
         "hide": 0,
         "includeAll": true,
         "label": "Project",
         "multi": true,
         "name": "project",
         "options": [],
-        "query": "label_values(apm_repeated_query_affected_requests_total{}, project_name)",
+        "query": "label_values(apm_calls_total{}, project_name)",
         "refresh": 1,
         "sort": 1,
         "type": "query"
@@ -702,14 +696,14 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values(apm_repeated_query_affected_requests_total{ project_name=~\"${project:regex}\"}, cluster_name)",
+        "definition": "label_values(apm_calls_total{ project_name=~\"${project:regex}\"}, cluster_name)",
         "hide": 0,
         "includeAll": true,
         "label": "Cluster",
         "multi": true,
         "name": "cluster",
         "options": [],
-        "query": "label_values(apm_repeated_query_affected_requests_total{ project_name=~\"${project:regex}\"}, cluster_name)",
+        "query": "label_values(apm_calls_total{ project_name=~\"${project:regex}\"}, cluster_name)",
         "refresh": 1,
         "sort": 1,
         "type": "query"
@@ -729,7 +723,7 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values(apm_repeated_query_affected_requests_total{project_name=~\"${project:regex}\",cluster_name=~\"${cluster:regex}\",instance!=\"\"}, instance)",
+        "definition": "label_values(apm_calls_total{project_name=~\"${project:regex}\",cluster_name=~\"${cluster:regex}\",instance!=\"\"}, instance)",
         "hide": 0,
         "includeAll": true,
         "label": "Server",
@@ -742,7 +736,7 @@
             "value": "$__all"
           }
         ],
-        "query": "label_values(apm_repeated_query_affected_requests_total{project_name=~\"${project:regex}\",cluster_name=~\"${cluster:regex}\",instance!=\"\"}, instance)",
+        "query": "label_values(apm_calls_total{project_name=~\"${project:regex}\",cluster_name=~\"${cluster:regex}\",instance!=\"\"}, instance)",
         "refresh": 1,
         "sort": 1,
         "type": "query",
@@ -765,8 +759,8 @@
         "multi": false,
         "name": "service",
         "options": [],
-        "query": "label_values(apm_repeated_query_affected_requests_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`}, normalized_service)",
-        "definition": "label_values(apm_repeated_query_affected_requests_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`}, normalized_service)",
+        "query": "label_values(apm_calls_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`}, normalized_service)",
+        "definition": "label_values(apm_calls_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`}, normalized_service)",
         "refresh": 1,
         "sort": 1,
         "type": "query"
@@ -782,14 +776,14 @@
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values(apm_repeated_query_affected_requests_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\"}, http_method)",
+        "definition": "label_values(apm_calls_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\"}, http_method)",
         "hide": 0,
         "includeAll": true,
         "label": "Method",
         "multi": false,
         "name": "method",
         "options": [],
-        "query": "label_values(apm_repeated_query_affected_requests_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\"}, http_method)",
+        "query": "label_values(apm_calls_total{ project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\"}, http_method)",
         "refresh": 1,
         "sort": 1,
         "type": "query"
@@ -797,26 +791,25 @@
       {
         "allValue": ".*",
         "current": {
-          "selected": false,
-          "text": "",
-          "value": ""
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
         },
         "datasource": {
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
         "hide": 0,
-        "includeAll": false,
+        "includeAll": true,
         "label": "Route",
         "multi": false,
         "name": "route",
         "options": [],
-        "query": "query_result(round(sum by (http_route) ((last_over_time(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"}[$__range]) and (resets(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"}[$__range]) == 0) unless (apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"} offset $__range)) or increase(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"}[$__range]))) > 0)",
-        "definition": "query_result(round(sum by (http_route) ((last_over_time(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"}[$__range]) and (resets(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"}[$__range]) == 0) unless (apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"} offset $__range)) or increase(apm_repeated_query_affected_requests_total{metric_source=\"tp_trace_sdk\", worker_id!=\"\",instance!=\"\",  project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`, normalized_service=\"django\", http_method=~\"${method:regex}\", http_route!=\"\"}[$__range]))) > 0)",
+        "query": "label_values(apm_calls_total{project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\", instance=~`${server:regex}`, normalized_service=\"django\", span_kind=\"SPAN_KIND_SERVER\", http_method=~\"${method:regex}\", http_route!=\"\"}, http_route)",
+        "definition": "label_values(apm_calls_total{project_name=~\"${project:regex}\", cluster_name=~\"${cluster:regex}\", instance=~`${server:regex}`, normalized_service=\"django\", span_kind=\"SPAN_KIND_SERVER\", http_method=~\"${method:regex}\", http_route!=\"\"}, http_route)",
         "refresh": 2,
         "sort": 1,
-        "type": "query",
-        "regex": "/http_route=\"([^\"]+)\"/"
+        "type": "query"
       }
     ]
   },
