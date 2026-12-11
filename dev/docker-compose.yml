@@ -184,6 +184,7 @@ services:
       context: ..
       dockerfile: dev/sample-app/Dockerfile
     image: tp-trace-dev-sample-app:latest
+    pull_policy: never
     container_name: tp-sample-app
     restart: on-failure:5
     environment:
@@ -234,6 +235,7 @@ services:
 
   celery-worker:
     image: tp-trace-dev-sample-app:latest
+    pull_policy: never
     container_name: tp-celery-worker
     restart: on-failure:5
     environment:
