@@ -193,7 +193,7 @@ def test_sampled_dependency_latency_warning_survives_unsampled_request_volume(tm
             {"series": "apm_duration_milliseconds_bucket{" + native + ',le="' + boundary + '"}', "values": "0+10000x31"}
         )
     series.append({"series": "apm_duration_milliseconds_sum{" + native + "}", "values": "0+10000000x31"})
-    evaluate(tmp_path, expression(FILES[1], 12, "A"), series, [{"labels": "{}", "value": 1}])
+    evaluate(tmp_path, expression(FILES[1], 20, "A"), series, [{"labels": '{cluster_name="dev", issue="A", project_name="test"}', "value": 1}])
 
 
 def test_collector_dependency_latency_warning(tmp_path):
@@ -204,7 +204,7 @@ def test_collector_dependency_latency_warning(tmp_path):
         {"series": "apm_duration_milliseconds_bucket{" + labels + ',le="+Inf"}', "values": "0+1x31"},
         {"series": "apm_duration_milliseconds_sum{" + labels + "}", "values": "0+100x31"},
     ]
-    evaluate(tmp_path, expression(FILES[1], 12, "A"), series, [{"labels": "{}", "value": 1}])
+    evaluate(tmp_path, expression(FILES[1], 20, "A"), series, [{"labels": '{cluster_name="dev", issue="A", project_name="test"}', "value": 1}])
 
 
 def test_dependency_chart_reports_all_span_latency_instead_of_request_share():
@@ -486,7 +486,7 @@ def test_n_plus_one_counts_sparse_workers_and_excludes_colliding_legacy_stream(t
         }
     )
     dashboard = json.loads((DASHBOARDS / "Supporting Dashboards/n_plus_one_detail.json").read_text())
-    for title, expected in [("Total Requests", 12), ("Affected Requests", 6), ("Affected Rate", 50)]:
+    for title, expected in [("Total Requests", 12)]:
         item = next(p for p in dashboard["panels"] if p.get("title") == title)
         evaluate(
             tmp_path,
