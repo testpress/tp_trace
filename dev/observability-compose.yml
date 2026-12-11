@@ -1,0 +1,8 @@
+include:
+  - path: ${OBSERVABILITY_COMPOSE_FILE:-git@github.com:testpress/observability-infra.git#340595762163418dc8d6bf94a60c4106b0d68487:compose.local.yaml}
+
+services:
+  grafana:
+    volumes:
+      - ../grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning/dashboards/tp-trace-dashboards.yaml:ro
+      - ../grafana/dashboards:/etc/grafana/dashboards:ro

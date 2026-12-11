@@ -77,20 +77,21 @@ The SDK automatically detects and instruments installed libraries during `init()
 
 ## Local Development & Testing
 
-When developing and testing your own application locally, you do not need the entire development stack (which includes sample databases, Redis, RabbitMQ, and the sample app). Instead, start only the core telemetry pipeline:
+When developing and testing your own application locally, you do not need the sample application stack (which includes sample databases, Redis, RabbitMQ, and `sample-app`). Instead, start only the shared observability pipeline (`testpress-observability`):
 
 ```bash
 make core-up
 ```
 
-This spins up only the lightweight core services:
+This spins up the shared core services from `testpress/observability-infra`:
 - **OpenTelemetry Collector**: Ingests traces and metrics at `http://localhost:4318` (HTTP) and `localhost:4317` (gRPC).
 - **Prometheus**: Metrics storage at `http://localhost:9090`.
 - **Tempo**: Trace storage and query API at `http://localhost:3200`.
+- **Grafana**: Pre-configured with Prometheus, Tempo, and `tp_trace` dashboards at `http://localhost:3001`.
 
-Point your app's `TP_TRACE_OTEL_COLLECTOR_ENDPOINT` to `http://127.0.0.1:4318`, run your Django application locally, and telemetry will immediately flow to the local collector, Prometheus, and Tempo.
+Point your app's `TP_TRACE_OTEL_COLLECTOR_ENDPOINT` to `http://127.0.0.1:4318`, run your Django application locally, and telemetry will immediately flow to the local collector, Prometheus, Tempo, and Grafana.
 
-> **Note:** If you also want the pre-configured local Grafana instance (`http://localhost:3001`) to view dashboards and trace waterfalls, you can start the full local stack using `make up`.
+> **Note:** Run `make up` if you also want the containerized `sample-app`, `celery-worker`, and their local backing dependencies.
 
 ---
 

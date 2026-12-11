@@ -1,6 +1,6 @@
 # tp_trace
 
-`tp_trace` is a production Python APM library built on OpenTelemetry. It provides distributed tracing and native RED (Rate, Errors, Duration) metrics instrumentation for Django, PostgreSQL, Redis, Celery, and HTTP clients, paired with a complete local development observability stack.
+`tp_trace` is a production Python APM library built on OpenTelemetry. It provides distributed tracing and native RED (Rate, Errors, Duration) metrics instrumentation for Django, PostgreSQL, Redis, Celery, and HTTP clients, paired with a local development stack backed by [testpress/observability-infra](https://github.com/testpress/observability-infra).
 
 ---
 
@@ -9,7 +9,7 @@
 ```text
 tp_trace/
 ├── src/tp_trace/       # Core Python SDK and framework integrations
-├── dev/                # Local development stack (docker-compose.yml, otel-collector.yaml, dev configs)
+├── dev/                # Local development stack (docker-compose.yml, observability-compose.yml, dev configs)
 │   └── sample-app/     # Instrumented Django sample application and traffic generator
 ├── grafana/            # Canonical Grafana dashboards and datasource provisioning
 ├── docs/               # Core documentation
@@ -26,6 +26,7 @@ tp_trace/
 ### Prerequisites
 
 - Docker with Docker Compose support
+- Git SSH access to `testpress/observability-infra` (or a local checkout via `OBSERVABILITY_INFRA_DIR`)
 - Python 3.8+ (for running the host SDK; Python 3.10+ required for `make lint`)
 
 ### Start the Local Observability Stack
@@ -43,11 +44,11 @@ make install
 make check-config
 make check-collector-config
 
-# 4. Build images and start the local services
+# 4. Build images and start the shared observability stack and sample app
 make rebuild
 ```
 
-> **Note:** Root Makefile commands target `dev/docker-compose.yml` automatically. If you modify application dependencies or Dockerfiles, run `make rebuild`. For everyday restarts without rebuilding images, use `make up`.
+> **Note:** Root Makefile targets manage the shared observability stack (`testpress-observability` via `dev/observability-compose.yml`) and the sample-app stack (`tp-trace-dev` via `dev/docker-compose.yml`). Run `make core-up` if you only need the observability backends for a host-run application. Set `OBSERVABILITY_INFRA_DIR=/path/to/observability-infra` to test against a local checkout instead of the pinned Git revision.
 
 ---
 
@@ -94,6 +95,10 @@ Once `make rebuild` or `make up` completes, local services are accessible at:
 ### Managing the Stack
 
 ```bash
+# Start or stop only the shared observability stack
+make core-up
+make core-down
+
 # Check container status
 make ps
 
@@ -101,7 +106,7 @@ make ps
 make logs SERVICE=sample-app
 make logs SERVICE=otel-collector
 
-# Restart a specific service (e.g. after changing collector config)
+# Restart a specific service (e.g. after updating collector config)
 make restart SERVICE=otel-collector
 
 # Stop services (preserves database and trace volumes)
@@ -113,18 +118,23 @@ make nuke
 
 ---
 
-## Local Telemetry Configuration (`dev/otel-collector.yaml`)
+## Shared Local Observability Stack
 
-The local OpenTelemetry Collector pipeline configuration lives in `dev/otel-collector.yaml` and is mounted by `dev/docker-compose.yml`.
+Local observability services (`otel-collector`, `prometheus`, `tempo`, and `grafana`) come from the pinned `compose.local.yaml` in [testpress/observability-infra](https://github.com/testpress/observability-infra) and run under the shared `testpress-observability` Docker Compose project on the `observability-local` network.
 
-Local development service configurations for Tempo and Prometheus are synced dynamically from [testpress/observability-infra](https://github.com/testpress/observability-infra).
+`dev/observability-compose.yml` mounts `grafana/` dashboards and provisioning into the shared Grafana container, while `dev/docker-compose.yml` connects `sample-app` and `celery-worker` to `observability-local` (`http://otel-collector:4318`). Host applications continue to send telemetry to `http://localhost:4318` (configured in `dev/host-app.env.example`).
 
-The Collector uses `${env:VAR_NAME}` substitutions for endpoints and identities. Local Compose provides environment variables through `.env` and `dev/docker-compose.yml`.
+Port and bind overrides live in `.env` (see `.env.example`). To develop against a local `observability-infra` checkout instead of fetching the pinned commit via Git SSH:
+
+```bash
+make core-up OBSERVABILITY_INFRA_DIR=/path/to/observability-infra
+```
 
 To validate configuration syntax locally:
 
 ```bash
 make check-config
+make check-app-config
 make check-collector-config
 ```
 
@@ -147,4 +157,4 @@ make check-collector-config
    to diagnose slow requests, error spikes, and missing telemetry.
 
 Fleet Collector deployment is managed in the `testpress` repository Ansible configuration.
-Central observability server infrastructure (Tempo, Prometheus, Loki, Grafana) is managed in `observability-infra`.
+Central and shared local observability server infrastructure (Tempo, Prometheus, Loki, Grafana, Collector) is managed in `observability-infra`.

@@ -4,6 +4,7 @@ Run from the repo root: python3 tests/e2e/check_large_batch.py
 Sends 8192 synthetic spans, then checks exports and traces across batch boundaries.
 """
 
+import os
 import re
 import time
 import uuid
@@ -12,7 +13,9 @@ from smoke import eventually, request
 
 
 def counters():
-    text = request("http://localhost:8888/metrics")
+    host = os.getenv("SMOKE_HOST", "localhost")
+    metrics_host = os.getenv("SMOKE_COLLECTOR_HOST", host)
+    text = request("http://{}:{}/metrics".format(metrics_host, os.getenv("OTEL_METRICS_PORT", "8888")))
     names = ("otelcol_exporter_sent_spans", "otelcol_exporter_send_failed_spans")
     return [
         sum(
@@ -25,6 +28,9 @@ def counters():
 
 
 def main():
+    host = os.getenv("SMOKE_HOST", "localhost")
+    collector = "http://{}:{}".format(os.getenv("SMOKE_COLLECTOR_HOST", host), os.getenv("OTLP_HTTP_PORT", "4318"))
+    tempo = "http://{}:{}".format(os.getenv("SMOKE_TEMPO_HOST", host), os.getenv("TEMPO_PORT", "3200"))
     before = counters()
     now = time.time_ns()
     spans = [
@@ -36,12 +42,15 @@ def main():
             "flags": 1,
             "startTimeUnixNano": str(now - 1000000),
             "endTimeUnixNano": str(now),
-            "attributes": [{"key": "probe.padding", "value": {"stringValue": "x" * 900}}],
+            "attributes": [
+                {"key": "tp_trace.sampled", "value": {"boolValue": True}},
+                {"key": "probe.padding", "value": {"stringValue": "x" * 900}},
+            ],
         }
         for _ in range(8192)
     ]
     result = request(
-        "http://localhost:4318/v1/traces",
+        collector + "/v1/traces",
         {
             "resourceSpans": [
                 {
@@ -57,7 +66,7 @@ def main():
         trace_id = spans[index]["traceId"]
         eventually(
             "stored span {}".format(index),
-            lambda trace_id=trace_id: bool(request("http://localhost:3200/api/traces/" + trace_id).get("batches")),
+            lambda trace_id=trace_id: bool(request(tempo + "/api/traces/" + trace_id).get("batches")),
         )
     assert counters()[1] == before[1], "Tempo export failures occurred during the probe"
     print("PASS oversized input split and exported without Tempo failures")

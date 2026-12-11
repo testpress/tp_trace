@@ -42,7 +42,7 @@ Collector configuration:
 - `tests/test_*.py`: SDK tests; `tests/conftest.py` provides shared setup.
 - `tests/e2e/`: explicit live-stack probes, outside ordinary pytest discovery.
 - `dev/sample-app/`: instrumented Django application and traffic generator.
-- `dev/`: local observability stack and OpenTelemetry Collector configuration; root Makefile selects its Compose file explicitly.
+- `dev/`: local application stack (`docker-compose.yml`) and shared observability Compose wrapper (`observability-compose.yml`) consuming `testpress/observability-infra`; root Makefile selects both explicitly.
 - `grafana/`: canonical dashboards and datasource provisioning.
 - `.agents/skills/`: repository skills for commit conventions, branch creation, debugging,
   and OpenTelemetry workflows. Use applicable skills without
@@ -68,15 +68,18 @@ Useful commands:
 | Full SDK suite | `make test` |
 | Packaging | `make build` |
 | Local Compose | `make check-config` |
+| Collector config | `make check-collector-config` |
 | Live pipeline | `make smoke` |
 | Oversized export regression | `python3 tests/e2e/check_large_batch.py` |
 | Traffic script syntax | `bash -n dev/sample-app/generate_traffic.sh` |
 
-`make up` applies Compose changes using existing images; `make rebuild` builds
-explicitly. `make restart SERVICE=otel-collector` reloads the collector's mounted
-configuration. Do not start infrastructure or generate traffic merely for a
-documentation change. A running container or HTTP 200 alone does not prove that
-telemetry reaches storage or that dashboard queries return useful data.
+`make up` starts the shared observability stack (`testpress-observability`) and
+applies application Compose changes using existing images; `make rebuild` builds
+explicitly. `make core-up` starts only the shared observability stack.
+`make restart SERVICE=otel-collector` reloads the shared Collector's configuration.
+Do not start infrastructure or generate traffic merely for a documentation change.
+A running container or HTTP 200 alone does not prove that telemetry reaches storage
+or that dashboard queries return useful data.
 
 ## Completion
 

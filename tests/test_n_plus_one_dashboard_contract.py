@@ -1,7 +1,12 @@
 """Dashboard contracts for the repeated-query signal."""
 
 import json
+import os
 from pathlib import Path
+import re
+from typing import Optional
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DASHBOARDS = ROOT / "grafana/dashboards"
@@ -15,6 +20,28 @@ def _all_targets(dashboard):
     for panel in dashboard.get("panels", []):
         for target in panel.get("targets", []):
             yield panel, target
+
+
+def _collector_config_path() -> Optional[Path]:
+    override = os.getenv("OBSERVABILITY_INFRA_DIR")
+    if override:
+        candidate = Path(override).expanduser() / "collector/base.yaml"
+        if candidate.exists():
+            return candidate
+    compose_text = (ROOT / "dev/observability-compose.yml").read_text()
+    match = re.search(r"#([0-9a-f]{40}):compose\.local\.yaml", compose_text)
+    if match:
+        cached = Path.home() / ".cache/docker-compose" / match.group(1) / "collector/base.yaml"
+        if cached.exists():
+            return cached
+    return None
+
+
+def _load_collector_config_text() -> str:
+    path = _collector_config_path()
+    if path is None:
+        pytest.skip("observability-infra local Collector config not cached locally; run make check-config or set OBSERVABILITY_INFRA_DIR")
+    return path.read_text()
 
 
 def test_n_plus_one_detail_has_live_metric_and_tempo_evidence():
@@ -161,7 +188,11 @@ def test_collector_spanmetrics_pipeline_and_filters():
     """All recording spans reach RED aggregation before independent storage filtering."""
     import yaml
 
-    cfg = yaml.safe_load((ROOT / "dev/otel-collector.yaml").read_text())
+    details = _load("Supporting Dashboards/operation_details.json")
+    panel_301 = next(p for p in details["panels"] if p["id"] == 301)
+    assert "select(span.http.status_code, span.url.full, span.url.query, span.db.query.text)" in panel_301["targets"][0]["query"]
+
+    cfg = yaml.safe_load(_load_collector_config_text())
     pipelines = cfg["service"]["pipelines"]
     metrics = pipelines["traces/spanmetrics"]
     assert metrics["receivers"] == ["otlp"]
@@ -196,9 +227,6 @@ def test_collector_spanmetrics_pipeline_and_filters():
     assert cfg["processors"]["transform/sql_check_probe"]["error_mode"] == "propagate"
     assert cfg["processors"]["redaction/sql"]["db_sanitizer"]["sql"]["enabled"] is True
     assert "db.query.text" in cfg["processors"]["redaction/sql"]["db_sanitizer"]["sql"]["attributes"]
-    details = _load("Supporting Dashboards/operation_details.json")
-    panel_301 = next(p for p in details["panels"] if p["id"] == 301)
-    assert "select(span.http.status_code, span.url.full, span.url.query, span.db.query.text)" in panel_301["targets"][0]["query"]
     assert "tail_sampling" not in cfg["processors"]
     assert "filter/drop_unsampled" not in metrics["processors"]
     assert "filter/drop_unsampled" in pipelines["traces"]["processors"]
@@ -230,12 +258,11 @@ def test_dashboard_links_use_queryparam_not_raw_for_project():
 
 def test_shared_delta_pipeline_preserves_worker_streams():
     import yaml
-    import re
 
     # Read native Collector environment fallbacks; validate actual expansion with
     # the pinned Collector binary in the explicit configuration check.
-    text = (ROOT / "dev/otel-collector.yaml").read_text()
-    text = re.sub(r"\$\{env:[A-Z_]+(?::-([^}]*))?\}", lambda match: match.group(1) or "test", text)
+    text = _load_collector_config_text()
+    text = re.sub(r"\$\{env:[A-Z0-9_]+(?::-([^}]*))?\}", lambda match: match.group(1) or "test", text)
     cfg = yaml.safe_load(text)
     processors = cfg["service"]["pipelines"]["metrics"]["processors"]
     assert processors.index("memory_limiter") < processors.index("deltatocumulative") < processors.index("batch")
@@ -250,23 +277,10 @@ def test_shared_delta_pipeline_preserves_worker_streams():
         assert cfg["exporters"][name]["remote_write_queue"] == {
             "enabled": True, "queue_size": 1000, "num_consumers": 1,
         }
-    text = re.sub(r"\$\{env:[A-Z_]+(?::-([^}]*))?\}", lambda match: match.group(1) or "test", text)
-    cfg = yaml.safe_load(text)
-    processors = cfg["service"]["pipelines"]["metrics"]["processors"]
-    assert processors.index("memory_limiter") < processors.index("batch")
-    # Verify SDK version/language/name attributes are stripped from metric resources
-    dropped_keys = [attr["key"] for attr in cfg["processors"]["resource/drop_ephemeral"]["attributes"]]
-    for sdk_key in ("telemetry.sdk.version", "telemetry.sdk.language", "telemetry.sdk.name"):
-        assert sdk_key in dropped_keys
-    for name in ("prometheusremotewrite", "prometheusremotewrite/internal"):
-        assert cfg["exporters"][name]["remote_write_queue"] == {
-            "enabled": True, "queue_size": 1000, "num_consumers": 1,
-        }
 
 
 def test_n_plus_one_detail_handles_flat_new_series_for_apm_calls(tmp_path):
     """Verify that N+1 Detail Panels 10 and 12 handle flat new route counters on apm_calls_total."""
-    import re
     from tests.test_red_dashboard_contract import evaluate
 
     dashboard = _load("Supporting Dashboards/n_plus_one_detail.json")
@@ -304,8 +318,6 @@ def test_n_plus_one_detail_handles_flat_new_series_for_apm_calls(tmp_path):
 
 def test_collector_red_queries_do_not_require_removed_sdk_labels_or_scopes():
     """Collector RED remains queryable without legacy SDK RED datapoints."""
-    import re
-
     for path in DASHBOARDS.rglob("*.json"):
         dashboard = json.loads(path.read_text())
         for _, target in _all_targets(dashboard):
@@ -319,10 +331,7 @@ def test_collector_red_queries_do_not_require_removed_sdk_labels_or_scopes():
             ), path
 
 
-
 def test_dashboards_only_query_collector_red_metrics():
-    import re
-
     for path in DASHBOARDS.rglob("*.json"):
         text = path.read_text()
         assert not re.search(r"(?<!apm_)(?<!apm:)\bcalls_total\b|(?<!apm_)(?<!apm:)\bduration_milliseconds", text), path
@@ -340,7 +349,9 @@ def test_institute_is_trace_only_and_does_not_filter_metric_queries():
             assert "institute" not in expr, path
         assert "${institute" not in text, path
         assert "institute" not in {v["name"] for v in dashboard.get("templating", {}).get("list", [])}, path
-    cfg = __import__("yaml").safe_load((ROOT / "dev/otel-collector.yaml").read_text())
+    import yaml
+
+    cfg = yaml.safe_load(_load_collector_config_text())
     assert "resource/drop_metric_institute" not in cfg["service"]["pipelines"]["traces"]["processors"]
     assert "resource/drop_metric_institute" in cfg["service"]["pipelines"]["metrics"]["processors"]
 

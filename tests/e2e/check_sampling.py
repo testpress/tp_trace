@@ -7,7 +7,9 @@ Uses isolated synthetic spans and does not start infrastructure.
 import base64
 import os
 from pathlib import Path
+import re
 import time
+from typing import Optional
 import uuid
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -15,12 +17,30 @@ from urllib.parse import urlencode
 from smoke import eventually, request
 
 
+def _find_collector_config() -> Optional[Path]:
+    override = os.getenv("OBSERVABILITY_INFRA_DIR")
+    if override:
+        candidate = Path(override).expanduser() / "collector" / "base.yaml"
+        if candidate.exists():
+            return candidate
+    compose_file = Path(__file__).resolve().parents[2] / "dev" / "observability-compose.yml"
+    if compose_file.exists():
+        match = re.search(r"#([0-9a-f]{40}):compose\.local\.yaml", compose_file.read_text())
+        if match:
+            cached = Path.home() / ".cache" / "docker-compose" / match.group(1) / "collector" / "base.yaml"
+            if cached.exists():
+                return cached
+    return None
+
+
 def is_spanmetrics_enabled() -> bool:
     try:
-        cfg = Path(__file__).resolve().parents[2] / "dev" / "otel-collector.yaml"
-        return "spanmetrics" in cfg.read_text()
+        cfg = _find_collector_config()
+        if cfg is not None:
+            return "spanmetrics" in cfg.read_text()
+        return True
     except Exception:
-        return False
+        return True
 
 
 def _collector_url() -> str:
@@ -32,12 +52,12 @@ def _collector_url() -> str:
 
 def _tempo_url() -> str:
     host = os.getenv("SMOKE_HOST", "localhost")
-    return "http://{}:3200".format(os.getenv("SMOKE_TEMPO_HOST", host))
+    return "http://{}:{}".format(os.getenv("SMOKE_TEMPO_HOST", host), os.getenv("TEMPO_PORT", "3200"))
 
 
 def _prometheus_url() -> str:
     host = os.getenv("SMOKE_HOST", "localhost")
-    return "http://{}:9090".format(os.getenv("SMOKE_PROMETHEUS_HOST", host))
+    return "http://{}:{}".format(os.getenv("SMOKE_PROMETHEUS_HOST", host), os.getenv("PROMETHEUS_PORT", "9090"))
 
 
 def _tempo_stored(tempo: str, trace_id: str) -> bool:
