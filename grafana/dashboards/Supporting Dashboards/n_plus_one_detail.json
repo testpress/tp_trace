@@ -88,7 +88,7 @@
         "type": "tempo",
         "uid": "${DS_TEMPO}"
       },
-      "description": "Number of retained Tempo traces (up to 200) with >= 15 repetitions of the same PostgreSQL query shape.",
+      "description": "Number of retained Tempo traces (up to 200) with >= 15 repetitions of the same PostgreSQL query shape. Trace data is not filtered by Server.",
       "fieldConfig": {
         "defaults": {
           "color": {

@@ -63,4 +63,6 @@ assert.equal(enrichedF.Service, 'Redis');
     assert '{{issueUrl this}}' in panel['options']['content']
     assert '{{#with (enrichIssue this)}}' in panel['options']['content']
     for target in panel['targets']:
+        if target.get('queryType') == 'traceql':
+            continue
         assert f'"issue", "{target["refId"]}"' in target['expr']
