@@ -3,11 +3,16 @@ PYTHON ?= python3
 VENV ?= .venv
 COMPOSE ?= docker compose $(if $(wildcard .env),--env-file .env) -f dev/docker-compose.yml
 OBSERVABILITY_PROJECT ?= testpress-observability
-OBSERVABILITY_INFRA_REPO ?= git@github.com:testpress/observability-infra.git
-COLLECTOR_RELEASE_REF ?= 340595762163418dc8d6bf94a60c4106b0d68487
+OBSERVABILITY_REPO ?= git@github.com:testpress/observability.git
+OBSERVABILITY_RELEASE_REF ?= adb06000ea145018acc2e6955b483a09174358cb
 OBSERVABILITY_INFRA_DIR ?=
-OBSERVABILITY_COMPOSE_FILE ?= $(if $(OBSERVABILITY_INFRA_DIR),$(abspath $(OBSERVABILITY_INFRA_DIR))/compose.local.yaml,$(OBSERVABILITY_INFRA_REPO)#$(COLLECTOR_RELEASE_REF):compose.local.yaml)
-OBSERVABILITY_COMPOSE ?= OBSERVABILITY_COMPOSE_FILE="$(OBSERVABILITY_COMPOSE_FILE)" docker compose $(if $(wildcard .env),--env-file .env) -p $(OBSERVABILITY_PROJECT) -f dev/observability-compose.yml
+OBSERVABILITY_DIR ?= $(OBSERVABILITY_INFRA_DIR)
+OBSERVABILITY_COMPOSE_FILE ?= $(if $(OBSERVABILITY_DIR),$(abspath $(OBSERVABILITY_DIR))/compose.local.yaml,$(OBSERVABILITY_REPO)#$(OBSERVABILITY_RELEASE_REF):compose.local.yaml)
+COLLECTOR_REPO ?= git@github.com:testpress/tp_otel_collector.git
+COLLECTOR_RELEASE_REF ?= 9dc04de5cad930e3918c38bbeb28af66c4c7be36
+COLLECTOR_DIR ?=
+COLLECTOR_COMPOSE_FILE ?= $(if $(COLLECTOR_DIR),$(abspath $(COLLECTOR_DIR))/release.yaml,$(COLLECTOR_REPO)#$(COLLECTOR_RELEASE_REF):release.yaml)
+OBSERVABILITY_COMPOSE ?= OBSERVABILITY_COMPOSE_FILE="$(OBSERVABILITY_COMPOSE_FILE)" COLLECTOR_COMPOSE_FILE="$(COLLECTOR_COMPOSE_FILE)" docker compose $(if $(wildcard .env),--env-file .env) -p $(OBSERVABILITY_PROJECT) -f dev/observability-compose.yml
 OBSERVABILITY_SERVICES := otel-collector prometheus tempo grafana
 TARGET_COMPOSE = $(if $(filter $(SERVICE),$(OBSERVABILITY_SERVICES)),$(OBSERVABILITY_COMPOSE),$(COMPOSE))
 

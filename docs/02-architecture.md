@@ -94,7 +94,7 @@ See the [Grafana dashboard guide](../grafana/dashboards/README.md) for investiga
 - Follow request instrumentation in [the Django integration](../src/tp_trace/integrations/django/).
 - Follow head sampling decisions in [the sampler](../src/tp_trace/sampler.py)
   and native metric recording in [the metrics module](../src/tp_trace/metrics.py).
-- Follow signal routing in `collector/base.yaml` in `testpress/observability-infra`
+- Follow signal routing in `base.yaml` in `testpress/tp_otel_collector`
   (wired via [the shared observability Compose file](../dev/observability-compose.yml))
   and the queries in [the dashboard definitions](../grafana/dashboards/).
 

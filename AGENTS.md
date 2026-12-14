@@ -42,7 +42,7 @@ Collector configuration:
 - `tests/test_*.py`: SDK tests; `tests/conftest.py` provides shared setup.
 - `tests/e2e/`: explicit live-stack probes, outside ordinary pytest discovery.
 - `dev/sample-app/`: instrumented Django application and traffic generator.
-- `dev/`: local application stack (`docker-compose.yml`) and shared observability Compose wrapper (`observability-compose.yml`) consuming `testpress/observability-infra`; root Makefile selects both explicitly.
+- `dev/`: local application stack (`docker-compose.yml`) and shared observability Compose wrapper (`observability-compose.yml`) consuming `testpress/observability` and `testpress/tp_otel_collector`; root Makefile selects both explicitly.
 - `grafana/`: canonical dashboards and datasource provisioning.
 - `.agents/skills/`: repository skills for commit conventions, branch creation, debugging,
   and OpenTelemetry workflows. Use applicable skills without

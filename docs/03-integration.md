@@ -83,7 +83,7 @@ When developing and testing your own application locally, you do not need the sa
 make core-up
 ```
 
-This spins up the shared core services from `testpress/observability-infra`:
+This spins up the shared backends from `testpress/observability` and the Collector from `testpress/tp_otel_collector`:
 - **OpenTelemetry Collector**: Ingests traces and metrics at `http://localhost:4318` (HTTP) and `localhost:4317` (gRPC).
 - **Prometheus**: Metrics storage at `http://localhost:9090`.
 - **Tempo**: Trace storage and query API at `http://localhost:3200`.
