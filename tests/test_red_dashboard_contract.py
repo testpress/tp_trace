@@ -896,11 +896,44 @@ def test_service_server_selection_isolates_collectors(tmp_path, selected, expect
     )
 
 
+def _dashboard_variables(dashboard: dict) -> list[dict]:
+    if dashboard.get("apiVersion") == "dashboard.grafana.app/v2":
+        result = []
+        for entry in dashboard.get("spec", {}).get("variables", []):
+            spec = dict(entry.get("spec", {}))
+            if not isinstance(spec.get("query"), str):
+                spec["query"] = spec.get("definition") or (
+                    spec.get("query", {}).get("spec", {}).get("__legacyStringValue", "")
+                )
+            result.append(spec)
+        return result
+    return dashboard.get("templating", {}).get("list", [])
+
+
+def _dashboard_panels(dashboard: dict) -> list[dict]:
+    if dashboard.get("apiVersion") == "dashboard.grafana.app/v2":
+        panels = []
+        for el in dashboard.get("spec", {}).get("elements", {}).values():
+            if el.get("kind") != "Panel":
+                continue
+            spec = dict(el.get("spec", {}))
+            spec.setdefault(
+                "targets",
+                [
+                    q.get("spec", {}).get("query", {}).get("spec", {})
+                    for q in spec.get("data", {}).get("spec", {}).get("queries", [])
+                ],
+            )
+            panels.append(spec)
+        return panels
+    return dashboard.get("panels", [])
+
+
 def test_apm_dashboards_scope_metrics_and_links_by_server():
     dashboards = []
     for path in DASHBOARDS.rglob("*.json"):
         dashboard = json.loads(path.read_text())
-        variables = dashboard.get("templating", {}).get("list", [])
+        variables = _dashboard_variables(dashboard)
         if not any(v["name"] == "cluster" for v in variables):
             continue
         dashboards.append(path)
@@ -912,7 +945,8 @@ def test_apm_dashboards_scope_metrics_and_links_by_server():
         for variable in variables:
             if variable["name"] in ("project", "cluster", "server"):
                 assert "${server:" not in variable["query"]
-        for item in dashboard.get("panels", []):
+        panels = _dashboard_panels(dashboard)
+        for item in panels:
             for target in item.get("targets", []):
                 expr = target.get("expr", "")
                 if "apm_" in expr:
@@ -927,13 +961,13 @@ def test_apm_dashboards_scope_metrics_and_links_by_server():
         # Issue links use the row's cluster rather than the dashboard-wide selection.
         row_cluster_links = serialized.count("${__data.fields.cluster_name:percentencode}")
         issue_helpers = sum(
-            "encodeURIComponent(row.cluster_name" in p.get("options", {}).get("helpers", "")
-            for p in dashboard.get("panels", [])
+            "encodeURIComponent(row.cluster_name" in panel.get("options", {}).get("helpers", "")
+            for panel in panels
         )
         assert serialized.count("${server:queryparam}") == (
             serialized.count("${cluster:queryparam}") + row_cluster_links + issue_helpers
         )
-    assert len(dashboards) == 6
+    assert len(dashboards) == 7
 
 
 @pytest.mark.parametrize("selected", [["37.27.120.204"], ["app.example.com:8000", "37.27.120.204"], None])
