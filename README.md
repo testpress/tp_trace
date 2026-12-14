@@ -1,6 +1,6 @@
 # tp_trace
 
-`tp_trace` is a production Python APM library built on OpenTelemetry. It provides distributed tracing and native RED (Rate, Errors, Duration) metrics instrumentation for Django, PostgreSQL, Redis, Celery, and HTTP clients, paired with a local development stack backed by [testpress/observability-infra](https://github.com/testpress/observability-infra).
+`tp_trace` is a production Python APM library built on OpenTelemetry. It provides distributed tracing and native RED (Rate, Errors, Duration) metrics instrumentation for Django, PostgreSQL, Redis, Celery, and HTTP clients, paired with a local development stack backed by [testpress/observability](https://github.com/testpress/observability) and [testpress/tp_otel_collector](https://github.com/testpress/tp_otel_collector).
 
 ---
 
@@ -25,8 +25,8 @@ tp_trace/
 
 ### Prerequisites
 
-- Docker with Docker Compose support
-- Git SSH access to `testpress/observability-infra` (or a local checkout via `OBSERVABILITY_INFRA_DIR`)
+- Docker with Docker Compose support (v5.0.0+ for remote Git Compose includes)
+- Git SSH access to `testpress/observability` and `testpress/tp_otel_collector` (or local checkouts via `OBSERVABILITY_DIR` / `COLLECTOR_DIR`)
 - Python 3.8+ (for running the host SDK; Python 3.10+ required for `make lint`)
 
 ### Start the Local Observability Stack
@@ -38,14 +38,11 @@ test -f .env || cp .env.example .env
 make up
 ```
 
-On a fresh checkout, `make up` builds the image shared by the sample app and
-Celery worker. Later runs reuse it. Run `make rebuild` to explicitly rebuild
-the image after changing the Dockerfile or its dependencies.
+`make up` fetches the pinned upstream releases automatically over Git SSH, starts the backends (`tempo`, `prometheus`, `grafana`) and `otel-collector` (`make core-up`), and starts the sample Django app, Celery worker, and their backing services (`dev/docker-compose.yml`). On a fresh checkout, `make up` builds the image shared by the sample app and Celery worker; later runs reuse it. Run `make rebuild` to explicitly rebuild the image after changing the Dockerfile or its dependencies.
 
-For host SDK development, run `make install`. To validate the stack
-configuration separately, run `make check-config` and `make check-collector-config`.
+For host SDK development, run `make install`. To validate the stack configuration separately, run `make check-config` and `make check-collector-config`.
 
-> **Note:** Root Makefile targets manage the shared observability stack (`testpress-observability` via `dev/observability-compose.yml`) and the sample-app stack (`tp-trace-dev` via `dev/docker-compose.yml`). Run `make core-up` if you only need the observability backends for a host-run application. Set `OBSERVABILITY_INFRA_DIR=/path/to/observability-infra` to test against a local checkout instead of the pinned Git revision.
+> **Note:** Root Makefile targets manage the shared observability stack (`testpress-observability` via `dev/observability-compose.yml`) and the sample-app stack (`tp-trace-dev` via `dev/docker-compose.yml`). Run `make core-up` if you only need the backends and Collector for a host-run application. The published SDK itself has no dependency on these upstream repos and only needs an OTLP endpoint (`http://localhost:4318` on the host, or `http://otel-collector:4318` on `observability-local`).
 
 ---
 
@@ -92,7 +89,7 @@ Once `make rebuild` or `make up` completes, local services are accessible at:
 ### Managing the Stack
 
 ```bash
-# Start or stop only the shared observability stack
+# Start or stop only the shared observability stack (backends + Collector)
 make core-up
 make core-down
 
@@ -117,14 +114,21 @@ make nuke
 
 ## Shared Local Observability Stack
 
-Local observability services (`otel-collector`, `prometheus`, `tempo`, and `grafana`) come from the pinned `compose.local.yaml` in [testpress/observability-infra](https://github.com/testpress/observability-infra) and run under the shared `testpress-observability` Docker Compose project on the `observability-local` network.
+The dev launcher (`Makefile` and `dev/observability-compose.yml`) composes two independent upstream pins under the shared `testpress-observability` Docker Compose project on the `observability-local` network:
+
+- **Backends (`tempo`, `prometheus`, `grafana`)**: Pinned in `OBSERVABILITY_RELEASE_REF` (`adb06000ea145018acc2e6955b483a09174358cb`, `compose.local.yaml` in [testpress/observability](https://github.com/testpress/observability)).
+- **OpenTelemetry Collector (`otel-collector`)**: Pinned in `COLLECTOR_RELEASE_REF` (`9dc04de5cad930e3918c38bbeb28af66c4c7be36`, `release.yaml` + `base.yaml` in [testpress/tp_otel_collector](https://github.com/testpress/tp_otel_collector)). `tp_trace` keeps no copy of the Collector YAML or image pin; `dev/observability-compose.yml` only wires local network aliases, ports, health check extension, and backend destinations (`tempo:4317` and `http://prometheus:9090/api/v1/write`).
 
 `dev/observability-compose.yml` mounts `grafana/` dashboards and provisioning into the shared Grafana container, while `dev/docker-compose.yml` connects `sample-app` and `celery-worker` to `observability-local` (`http://otel-collector:4318`). Host applications continue to send telemetry to `http://localhost:4318` (configured in `dev/host-app.env.example`).
 
-Port and bind overrides live in `.env` (see `.env.example`). To develop against a local `observability-infra` checkout instead of fetching the pinned commit via Git SSH:
+Port and bind overrides live in `.env` (see `.env.example`). To test upstream changes instead of the default pinned revisions:
 
 ```bash
-make core-up OBSERVABILITY_INFRA_DIR=/path/to/observability-infra
+# Override upstream Git refs
+make core-up OBSERVABILITY_RELEASE_REF=<commit-or-tag> COLLECTOR_RELEASE_REF=<commit-or-tag>
+
+# Or point at local checkouts
+make core-up OBSERVABILITY_DIR=/path/to/observability COLLECTOR_DIR=/path/to/tp_otel_collector
 ```
 
 To validate configuration syntax locally:
@@ -153,5 +157,5 @@ make check-collector-config
 2. [Investigate application services in Grafana](grafana/dashboards/README.md)
    to diagnose slow requests, error spikes, and missing telemetry.
 
-Fleet Collector deployment is managed in the `testpress` repository Ansible configuration.
-Central and shared local observability server infrastructure (Tempo, Prometheus, Loki, Grafana, Collector) is managed in `observability-infra`.
+Fleet Collector deployment is managed in the `testpress` repository Ansible configuration using [testpress/tp_otel_collector](https://github.com/testpress/tp_otel_collector).
+Central and shared local observability server infrastructure (Tempo, Prometheus, Loki, Grafana) is managed in [testpress/observability](https://github.com/testpress/observability).

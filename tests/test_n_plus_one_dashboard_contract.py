@@ -23,15 +23,16 @@ def _all_targets(dashboard):
 
 
 def _collector_config_path() -> Optional[Path]:
-    override = os.getenv("OBSERVABILITY_INFRA_DIR")
-    if override:
-        candidate = Path(override).expanduser() / "collector/base.yaml"
-        if candidate.exists():
-            return candidate
+    for env_var in ("COLLECTOR_DIR", "TP_OTEL_COLLECTOR_DIR"):
+        override = os.getenv(env_var)
+        if override:
+            candidate = Path(override).expanduser() / "base.yaml"
+            if candidate.exists():
+                return candidate
     compose_text = (ROOT / "dev/observability-compose.yml").read_text()
-    match = re.search(r"#([0-9a-f]{40}):compose\.local\.yaml", compose_text)
+    match = re.search(r"#([0-9a-f]{40}):release\.yaml", compose_text)
     if match:
-        cached = Path.home() / ".cache/docker-compose" / match.group(1) / "collector/base.yaml"
+        cached = Path.home() / ".cache/docker-compose" / match.group(1) / "base.yaml"
         if cached.exists():
             return cached
     return None
@@ -40,7 +41,7 @@ def _collector_config_path() -> Optional[Path]:
 def _load_collector_config_text() -> str:
     path = _collector_config_path()
     if path is None:
-        pytest.skip("observability-infra local Collector config not cached locally; run make check-config or set OBSERVABILITY_INFRA_DIR")
+        pytest.skip("tp_otel_collector config not cached locally; run make check-config or set COLLECTOR_DIR")
     return path.read_text()
 
 

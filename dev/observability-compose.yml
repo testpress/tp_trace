@@ -1,7 +1,38 @@
 include:
-  - path: ${OBSERVABILITY_COMPOSE_FILE:-git@github.com:testpress/observability-infra.git#340595762163418dc8d6bf94a60c4106b0d68487:compose.local.yaml}
+  - path: ${OBSERVABILITY_COMPOSE_FILE:-git@github.com:testpress/observability.git#adb06000ea145018acc2e6955b483a09174358cb:compose.local.yaml}
+  - path: ${COLLECTOR_COMPOSE_FILE:-git@github.com:testpress/tp_otel_collector.git#9dc04de5cad930e3918c38bbeb28af66c4c7be36:release.yaml}
 
 services:
+  otel-collector:
+    restart: on-failure:5
+    environment:
+      GOMEMLIMIT: "${OTEL_COLLECTOR_GOMEMLIMIT:-1500MiB}"
+      GOGC: "${OTEL_COLLECTOR_GOGC:-80}"
+      OTEL_COLLECTOR_OTLP_GRPC_BIND: "0.0.0.0"
+      OTEL_COLLECTOR_OTLP_HTTP_BIND: "0.0.0.0"
+      OTEL_COLLECTOR_INTERNAL_METRICS_BIND: "0.0.0.0"
+      OTEL_COLLECTOR_HEALTH_BIND: "0.0.0.0"
+      OTEL_COLLECTOR_EXTENSIONS: "[health_check]"
+      OTEL_COLLECTOR_TEMPO_ENDPOINT: tempo:4317
+      OTEL_COLLECTOR_PROMETHEUS_REMOTE_WRITE_ENDPOINT: http://prometheus:9090/api/v1/write
+      OTEL_COLLECTOR_INSTANCE: "${OTEL_COLLECTOR_INSTANCE:-local-collector}"
+      OTEL_COLLECTOR_ALIAS: "${OTEL_COLLECTOR_ALIAS:-local}"
+    depends_on:
+      tempo:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    ports:
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${OTLP_GRPC_PORT:-4317}:4317"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${OTLP_HTTP_PORT:-4318}:4318"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${OTEL_METRICS_PORT:-8888}:8888"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${OTEL_HEALTH_PORT:-13133}:13133"
+    networks:
+      observability-local:
+        aliases:
+          - collector
+          - otel-collector
+
   grafana:
     volumes:
       - ../grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning/dashboards/tp-trace-dashboards.yaml:ro
