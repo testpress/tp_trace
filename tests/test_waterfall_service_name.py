@@ -35,28 +35,28 @@ class _SpanWithoutAttrs:
         # Unknown service falls back to base_service_name
         (_make_span_mock({"normalized.service": "custom-worker"}), "testpress", "testpress"),
         # Static categories + whitespace/case insensitivity
-        (_make_span_mock({"normalized.service": "django"}), "testpress", "testpress-django"),
-        (_make_span_mock({"normalized.service": "  DJANGO  "}), "testpress", "testpress-django"),
-        (_make_span_mock({"normalized.service": "pgbouncer"}), "testpress", "testpress-pgbouncer"),
-        (_make_span_mock({"normalized.service": "redis"}), "testpress", "testpress-redis"),
-        (_make_span_mock({"normalized.service": "REDIS"}), "testpress", "testpress-redis"),
-        (_make_span_mock({"normalized.service": "celery"}), "testpress", "testpress-celery"),
-        (_make_span_mock({"normalized.service": "requests"}), "testpress", "testpress-http"),
-        (_make_span_mock({"normalized.service": " Requests "}), "testpress", "testpress-http"),
+        (_make_span_mock({"normalized.service": "django"}), "testpress", "django"),
+        (_make_span_mock({"normalized.service": "  DJANGO  "}), "testpress", "django"),
+        (_make_span_mock({"normalized.service": "pgbouncer"}), "testpress", "pgbouncer"),
+        (_make_span_mock({"normalized.service": "redis"}), "testpress", "redis"),
+        (_make_span_mock({"normalized.service": "REDIS"}), "testpress", "redis"),
+        (_make_span_mock({"normalized.service": "celery"}), "testpress", "celery"),
+        (_make_span_mock({"normalized.service": "requests"}), "testpress", "http"),
+        (_make_span_mock({"normalized.service": " Requests "}), "testpress", "http"),
         # PostgreSQL primary vs replica + aliases + db.role edge cases
-        (_make_span_mock({"normalized.service": "postgres"}), "testpress", "testpress-postgres-primary"),
-        (_make_span_mock({"normalized.service": "postgres", "db.role": "primary"}), "testpress", "testpress-postgres-primary"),
-        (_make_span_mock({"normalized.service": "postgres", "db.role": "writer"}), "testpress", "testpress-postgres-primary"),
-        (_make_span_mock({"normalized.service": "postgres", "db.role": None}), "testpress", "testpress-postgres-primary"),
-        (_make_span_mock({"normalized.service": "postgres", "db.role": "replica"}), "testpress", "testpress-postgres-replica"),
-        (_make_span_mock({"normalized.service": "POSTGRESQL", "db.role": "  REPLICA "}), "testpress", "testpress-postgres-replica"),
-        (_make_span_mock({"normalized.service": "postgresql", "db.role": "primary"}), "testpress", "testpress-postgres-primary"),
+        (_make_span_mock({"normalized.service": "postgres"}), "testpress", "postgres-primary"),
+        (_make_span_mock({"normalized.service": "postgres", "db.role": "primary"}), "testpress", "postgres-primary"),
+        (_make_span_mock({"normalized.service": "postgres", "db.role": "writer"}), "testpress", "postgres-primary"),
+        (_make_span_mock({"normalized.service": "postgres", "db.role": None}), "testpress", "postgres-primary"),
+        (_make_span_mock({"normalized.service": "postgres", "db.role": "replica"}), "testpress", "postgres-replica"),
+        (_make_span_mock({"normalized.service": "POSTGRESQL", "db.role": "  REPLICA "}), "testpress", "postgres-replica"),
+        (_make_span_mock({"normalized.service": "postgresql", "db.role": "primary"}), "testpress", "postgres-primary"),
         # AWS / boto matching
-        (_make_span_mock({"normalized.service": "boto"}), "testpress", "testpress-aws"),
-        (_make_span_mock({"normalized.service": " BOTO "}), "testpress", "testpress-aws"),
-        (_make_span_mock({"normalized.service": "aws"}), "testpress", "testpress-aws"),
-        (_make_span_mock({"normalized.service": "aws-s3"}), "testpress", "testpress-aws"),
-        (_make_span_mock({"normalized.service": "  AWS-SQS  "}), "testpress", "testpress-aws"),
+        (_make_span_mock({"normalized.service": "boto"}), "testpress", "aws"),
+        (_make_span_mock({"normalized.service": " BOTO "}), "testpress", "aws"),
+        (_make_span_mock({"normalized.service": "aws"}), "testpress", "aws"),
+        (_make_span_mock({"normalized.service": "aws-s3"}), "testpress", "aws"),
+        (_make_span_mock({"normalized.service": "  AWS-SQS  "}), "testpress", "aws"),
     ],
 )
 def test_resolve_span_service_name_categories(span, base_service_name, expected):
@@ -87,10 +87,10 @@ def test_safe_exporter_sets_distinct_service_names_in_single_trace():
     assert len(spans) == 4
     service_names = {s.name: s.resource.attributes["service.name"] for s in spans}
     assert service_names == {
-        "GET /api/v3/attempts/": "testpress-django",
-        "SELECT primary": "testpress-postgres-primary",
-        "SELECT replica": "testpress-postgres-replica",
-        "REDIS GET": "testpress-redis",
+        "GET /api/v3/attempts/": "django",
+        "SELECT primary": "postgres-primary",
+        "SELECT replica": "postgres-replica",
+        "REDIS GET": "redis",
     }
     for s in spans:
         assert s.resource.attributes["project_name"] == "testpress"

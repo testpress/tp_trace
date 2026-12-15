@@ -136,18 +136,18 @@ _ATTR_NORMALIZED_SERVICE = "normalized.service"
 _ATTR_DB_ROLE = "db.role"
 _DB_ROLE_REPLICA = "replica"
 _POSTGRES_SERVICES = frozenset({"postgres", "postgresql"})
-_SUFFIX_POSTGRES_PRIMARY = "postgres-primary"
-_SUFFIX_POSTGRES_REPLICA = "postgres-replica"
-_SUFFIX_AWS = "aws"
+_SERVICE_POSTGRES_PRIMARY = "postgres-primary"
+_SERVICE_POSTGRES_REPLICA = "postgres-replica"
+_SERVICE_AWS = "aws"
 _AWS_PREFIX = "aws"
 
-_SERVICE_SUFFIX_MAP: Dict[str, str] = {
+_SERVICE_CATEGORY_MAP: Dict[str, str] = {
     "django": "django",
     "pgbouncer": "pgbouncer",
     "redis": "redis",
     "celery": "celery",
     "requests": "http",
-    "boto": _SUFFIX_AWS,
+    "boto": _SERVICE_AWS,
 }
 
 
@@ -156,27 +156,27 @@ def _get_normalized_attr(attrs: Mapping[str, Any], key: str) -> str:
     return str(attrs.get(key) or "").strip().lower()
 
 
-def _postgres_suffix(attrs: Mapping[str, Any]) -> str:
-    """Return the PostgreSQL service suffix based on db.role (replica vs primary)."""
+def _postgres_service_name(attrs: Mapping[str, Any]) -> str:
+    """Return the PostgreSQL service name based on db.role (replica vs primary)."""
     if _get_normalized_attr(attrs, _ATTR_DB_ROLE) == _DB_ROLE_REPLICA:
-        return _SUFFIX_POSTGRES_REPLICA
-    return _SUFFIX_POSTGRES_PRIMARY
+        return _SERVICE_POSTGRES_REPLICA
+    return _SERVICE_POSTGRES_PRIMARY
 
 
-_SuffixMatcher = Callable[[str], bool]
-_SuffixResolver = Callable[[Mapping[str, Any]], str]
+_CategoryMatcher = Callable[[str], bool]
+_CategoryResolver = Callable[[Mapping[str, Any]], str]
 
-_DYNAMIC_SUFFIX_RULES: Tuple[Tuple[_SuffixMatcher, _SuffixResolver], ...] = (
-    (lambda svc: svc in _POSTGRES_SERVICES, _postgres_suffix),
-    (lambda svc: svc.startswith(_AWS_PREFIX), lambda _attrs: _SUFFIX_AWS),
+_DYNAMIC_CATEGORY_RULES: Tuple[Tuple[_CategoryMatcher, _CategoryResolver], ...] = (
+    (lambda svc: svc in _POSTGRES_SERVICES, _postgres_service_name),
+    (lambda svc: svc.startswith(_AWS_PREFIX), lambda _attrs: _SERVICE_AWS),
 )
 
 
-def _resolve_suffix(norm_svc: str, attrs: Mapping[str, Any]) -> Optional[str]:
-    """Resolve the service suffix from static mappings or dynamic rules."""
-    if norm_svc in _SERVICE_SUFFIX_MAP:
-        return _SERVICE_SUFFIX_MAP[norm_svc]
-    for matches, resolver in _DYNAMIC_SUFFIX_RULES:
+def _resolve_category(norm_svc: str, attrs: Mapping[str, Any]) -> Optional[str]:
+    """Resolve the layer service name from static mappings or dynamic rules."""
+    if norm_svc in _SERVICE_CATEGORY_MAP:
+        return _SERVICE_CATEGORY_MAP[norm_svc]
+    for matches, resolver in _DYNAMIC_CATEGORY_RULES:
         if matches(norm_svc):
             return resolver(attrs)
     return None
@@ -185,9 +185,10 @@ def _resolve_suffix(norm_svc: str, attrs: Mapping[str, Any]) -> Optional[str]:
 def resolve_span_service_name(span: Any, base_service_name: str) -> str:
     """Resolve a category-specific service.name for waterfall coloring.
 
-    Keeps base_service_name as prefix so multi-project traces stay separated
-    while Grafana Tempo colors each layer (Django, Postgres primary/replica,
-    Redis, Celery, HTTP, AWS) distinctly.
+    Maps each integration layer (django, postgres-primary, postgres-replica,
+    pgbouncer, redis, celery, http, aws) to a clean service.name while keeping
+    project_name intact on the resource, falling back to base_service_name
+    for uncategorized spans.
     """
     if not base_service_name:
         return base_service_name
@@ -195,7 +196,7 @@ def resolve_span_service_name(span: Any, base_service_name: str) -> str:
     norm_svc = _get_normalized_attr(attrs, _ATTR_NORMALIZED_SERVICE)
     if not norm_svc:
         return base_service_name
-    suffix = _resolve_suffix(norm_svc, attrs)
-    if not suffix:
+    category = _resolve_category(norm_svc, attrs)
+    if not category:
         return base_service_name
-    return f"{base_service_name}-{suffix}"
+    return category
