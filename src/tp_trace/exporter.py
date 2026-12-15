@@ -8,8 +8,9 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from opentelemetry.context import attach, detach, set_value
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import (
     BatchSpanProcessor,
@@ -29,14 +30,52 @@ try:
 except ImportError:
     _SUPPRESS_INSTRUMENTATION_KEY = "suppress_instrumentation"
 
-from tp_trace.normalize import normalize_span_attributes
+from tp_trace.normalize import normalize_span_attributes, resolve_span_service_name
 
 logger = logging.getLogger("tp_trace.exporter")
+
+_RESOURCE_CACHE_MAX_SIZE = 128
+_RESOURCE_CACHE: Dict[Tuple[int, str], Tuple[Resource, Resource]] = {}
+
+
+def _get_derived_resource(res: Resource, target_name: str) -> Resource:
+    """Return a cached Resource with service.name set to target_name."""
+    cache_key = (id(res), target_name)
+    entry = _RESOURCE_CACHE.get(cache_key)
+    if entry is not None and entry[0] is res:
+        return entry[1]
+
+    res_attrs = getattr(res, "attributes", None) or {}
+    new_attrs = dict(res_attrs)
+    new_attrs["service.name"] = target_name
+    schema_url: Optional[str] = getattr(res, "schema_url", None)
+    derived = Resource(new_attrs, schema_url)
+
+    if len(_RESOURCE_CACHE) >= _RESOURCE_CACHE_MAX_SIZE:
+        _RESOURCE_CACHE.clear()
+    _RESOURCE_CACHE[cache_key] = (res, derived)
+    return derived
+
+
+def _apply_span_service_name(span: Any) -> None:
+    """Attach a category-specific service.name Resource to the span for waterfall coloring."""
+    res = getattr(span, "resource", None)
+    if res is None or not hasattr(span, "_resource"):
+        return
+    res_attrs = getattr(res, "attributes", None) or {}
+    base_name = str(res_attrs.get("service.name") or "")
+    if not base_name:
+        return
+    target_name = resolve_span_service_name(span, base_name)
+    if target_name == base_name:
+        return
+    span._resource = _get_derived_resource(res, target_name)
 
 
 def _ensure_normalized_attributes(span: Any) -> None:
     try:
         normalize_span_attributes(span)
+        _apply_span_service_name(span)
     except Exception:
         pass
 
