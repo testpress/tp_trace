@@ -80,7 +80,7 @@ def _apply_request_attributes(span: Any, request: Any) -> None:
         span.set_attribute("http.route", route)
 
     if hasattr(span, "update_name"):
-        span.update_name(f"🌐 HTTP {method} {hostname}")
+        span.update_name(f"HTTP {method} {hostname}")
 
 
 def tp_trace_request_hook(span: Any, request: Any) -> None:

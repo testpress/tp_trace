@@ -770,7 +770,7 @@ def test_pgbouncer_connect_span_on_get_new_connection():
     assert len(spans) == 1
     connect_span = spans[0]
 
-    assert connect_span.name == "🔹 pgbouncer.connect"
+    assert connect_span.name == "pgbouncer.connect"
     assert connect_span.kind == SpanKind.CLIENT
     assert connect_span.attributes["normalized.service"] == "pgbouncer"
     assert connect_span.attributes["normalized.operation"] == "pgbouncer.connect"

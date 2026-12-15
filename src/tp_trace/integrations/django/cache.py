@@ -68,7 +68,7 @@ def make_traced_cache_op(op_name: str):
 
         is_redis = _is_redis_backend(instance)
         if is_redis:
-            span_name = f"🔸 django_redis.cache.{op_name}"
+            span_name = f"django_redis.cache.{op_name}"
             span_kind = SpanKind.CLIENT
         else:
             span_name = f"django.cache.{op_name}"

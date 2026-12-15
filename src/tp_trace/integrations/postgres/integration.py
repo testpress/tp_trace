@@ -68,7 +68,7 @@ def _make_traced_connection_hook():
                     "normalized.operation": "pgbouncer.connect",
                 }
                 with traced_span(
-                    "🔹 pgbouncer.connect",
+                    "pgbouncer.connect",
                     kind=SpanKind.CLIENT,
                     attributes=span_attrs,
                     tracer_name="tp_trace.postgres",

@@ -118,7 +118,7 @@ def test_tp_trace_request_hook(memory_exporter):
     assert len(spans) == 1
     span = spans[0]
 
-    assert span.name == "🌐 HTTP GET httpbin.org"
+    assert span.name == "HTTP GET httpbin.org"
     attrs = span.attributes
     assert attrs["http.request.method"] == "GET"
     assert attrs["url.full"] == "https://httpbin.org/get"
