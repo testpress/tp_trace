@@ -5,7 +5,7 @@ and SafeSpanExporter. Uses public API when possible, falls back to compat shim
 only for ended spans with third-party instrumentors.
 """
 
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional
 
 from opentelemetry.trace import SpanKind
 
@@ -135,21 +135,7 @@ def normalize_span_attributes(span: Any) -> None:
 _ATTR_NORMALIZED_SERVICE = "normalized.service"
 _ATTR_DB_INSTANCE = "db.instance"
 _ATTR_DB_CONNECTION_ALIAS = "db.connection_alias"
-_ATTR_DB_ROLE = "db.role"
-_DB_ROLE_REPLICA = "replica"
-_POSTGRES_SERVICES = frozenset({"postgres", "postgresql"})
-_SERVICE_POSTGRES_DEFAULT = "postgres-default"
-_SERVICE_POSTGRES_REPLICA = "postgres-replica"
-_SERVICE_AWS = "aws"
-_AWS_PREFIX = "aws"
-
-_SERVICE_CATEGORY_MAP: Dict[str, str] = {
-    "pgbouncer": "pgbouncer",
-    "redis": "redis",
-    "celery": "celery",
-    "requests": "http",
-    "boto": _SERVICE_AWS,
-}
+_DJANGO_SERVICE = "django"
 
 
 def _get_normalized_attr(attrs: Mapping[str, Any], key: str) -> str:
@@ -157,52 +143,24 @@ def _get_normalized_attr(attrs: Mapping[str, Any], key: str) -> str:
     return str(attrs.get(key) or "").strip().lower()
 
 
-def _postgres_service_name(attrs: Mapping[str, Any]) -> str:
-    """Return the PostgreSQL service name from the DB alias (e.g. postgres-default, postgres-slave1)."""
-    alias = _get_normalized_attr(attrs, _ATTR_DB_INSTANCE) or _get_normalized_attr(
-        attrs, _ATTR_DB_CONNECTION_ALIAS
-    )
-    if alias:
-        return f"postgres-{alias}"
-    if _get_normalized_attr(attrs, _ATTR_DB_ROLE) == _DB_ROLE_REPLICA:
-        return _SERVICE_POSTGRES_REPLICA
-    return _SERVICE_POSTGRES_DEFAULT
-
-
-_CategoryMatcher = Callable[[str], bool]
-_CategoryResolver = Callable[[Mapping[str, Any]], str]
-
-_DYNAMIC_CATEGORY_RULES: Tuple[Tuple[_CategoryMatcher, _CategoryResolver], ...] = (
-    (lambda svc: svc in _POSTGRES_SERVICES, _postgres_service_name),
-    (lambda svc: svc.startswith(_AWS_PREFIX), lambda _attrs: _SERVICE_AWS),
-)
-
-
-def _resolve_category(norm_svc: str, attrs: Mapping[str, Any]) -> Optional[str]:
-    """Resolve the layer service name from static mappings or dynamic rules."""
-    if norm_svc in _SERVICE_CATEGORY_MAP:
-        return _SERVICE_CATEGORY_MAP[norm_svc]
-    for matches, resolver in _DYNAMIC_CATEGORY_RULES:
-        if matches(norm_svc):
-            return resolver(attrs)
-    return None
-
-
 def resolve_span_service_name(span: Any, base_service_name: str) -> str:
-    """Resolve a category-specific service.name for waterfall coloring.
+    """Resolve a dynamic service.name for waterfall coloring without hardcoded mappings.
 
     Keeps base_service_name (e.g. testpress, tpstreams) for Django/root and
-    uncategorized spans, while mapping dependency spans (postgres-default,
-    postgres-slave1, pgbouncer, redis, celery, http, aws) to distinct service
-    names so Grafana colors each layer differently.
+    uncategorized spans. For any other integration, uses normalized.service
+    (and appends db.instance / db.connection_alias when present, e.g.
+    postgres-default, postgres-slave1).
     """
     if not base_service_name:
         return base_service_name
     attrs: Mapping[str, Any] = getattr(span, "attributes", None) or {}
     norm_svc = _get_normalized_attr(attrs, _ATTR_NORMALIZED_SERVICE)
-    if not norm_svc:
+    if not norm_svc or norm_svc == _DJANGO_SERVICE:
         return base_service_name
-    category = _resolve_category(norm_svc, attrs)
-    if not category:
-        return base_service_name
-    return category
+
+    db_instance = _get_normalized_attr(attrs, _ATTR_DB_INSTANCE) or _get_normalized_attr(
+        attrs, _ATTR_DB_CONNECTION_ALIAS
+    )
+    if db_instance:
+        return f"{norm_svc}-{db_instance}"
+    return norm_svc
