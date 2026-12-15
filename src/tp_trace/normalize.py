@@ -133,16 +133,17 @@ def normalize_span_attributes(span: Any) -> None:
 
 
 _ATTR_NORMALIZED_SERVICE = "normalized.service"
+_ATTR_DB_INSTANCE = "db.instance"
+_ATTR_DB_CONNECTION_ALIAS = "db.connection_alias"
 _ATTR_DB_ROLE = "db.role"
 _DB_ROLE_REPLICA = "replica"
 _POSTGRES_SERVICES = frozenset({"postgres", "postgresql"})
-_SERVICE_POSTGRES_PRIMARY = "postgres-primary"
+_SERVICE_POSTGRES_DEFAULT = "postgres-default"
 _SERVICE_POSTGRES_REPLICA = "postgres-replica"
 _SERVICE_AWS = "aws"
 _AWS_PREFIX = "aws"
 
 _SERVICE_CATEGORY_MAP: Dict[str, str] = {
-    "django": "django",
     "pgbouncer": "pgbouncer",
     "redis": "redis",
     "celery": "celery",
@@ -157,10 +158,15 @@ def _get_normalized_attr(attrs: Mapping[str, Any], key: str) -> str:
 
 
 def _postgres_service_name(attrs: Mapping[str, Any]) -> str:
-    """Return the PostgreSQL service name based on db.role (replica vs primary)."""
+    """Return the PostgreSQL service name from the DB alias (e.g. postgres-default, postgres-slave1)."""
+    alias = _get_normalized_attr(attrs, _ATTR_DB_INSTANCE) or _get_normalized_attr(
+        attrs, _ATTR_DB_CONNECTION_ALIAS
+    )
+    if alias:
+        return f"postgres-{alias}"
     if _get_normalized_attr(attrs, _ATTR_DB_ROLE) == _DB_ROLE_REPLICA:
         return _SERVICE_POSTGRES_REPLICA
-    return _SERVICE_POSTGRES_PRIMARY
+    return _SERVICE_POSTGRES_DEFAULT
 
 
 _CategoryMatcher = Callable[[str], bool]
@@ -185,10 +191,10 @@ def _resolve_category(norm_svc: str, attrs: Mapping[str, Any]) -> Optional[str]:
 def resolve_span_service_name(span: Any, base_service_name: str) -> str:
     """Resolve a category-specific service.name for waterfall coloring.
 
-    Maps each integration layer (django, postgres-primary, postgres-replica,
-    pgbouncer, redis, celery, http, aws) to a clean service.name while keeping
-    project_name intact on the resource, falling back to base_service_name
-    for uncategorized spans.
+    Keeps base_service_name (e.g. testpress, tpstreams) for Django/root and
+    uncategorized spans, while mapping dependency spans (postgres-default,
+    postgres-slave1, pgbouncer, redis, celery, http, aws) to distinct service
+    names so Grafana colors each layer differently.
     """
     if not base_service_name:
         return base_service_name

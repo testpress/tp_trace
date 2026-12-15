@@ -27,7 +27,7 @@ datasources:
       defaultQueryType: search
       tracesToMetrics:
         datasourceUid: _IY366MMk
-        tags: [{ key: 'service.name', value: 'project_name' }, { key: 'job' }]
+        tags: [{ key: 'project_name' }, { key: 'job' }]
         queries:
           - name: 'Throughput'
             query: 'sum(rate(calls_total{$$__tags}[$$__rate_interval]))'

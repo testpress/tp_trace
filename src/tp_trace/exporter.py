@@ -36,14 +36,17 @@ logger = logging.getLogger("tp_trace.exporter")
 
 _RESOURCE_CACHE_MAX_SIZE = 128
 _RESOURCE_CACHE: Dict[Tuple[int, str], Tuple[Resource, Resource]] = {}
+_RESOURCE_CACHE_LOCK = threading.Lock()
+_LOGGED_MISSING_RESOURCE_ATTR = False
 
 
 def _get_derived_resource(res: Resource, target_name: str) -> Resource:
     """Return a cached Resource with service.name set to target_name."""
     cache_key = (id(res), target_name)
-    entry = _RESOURCE_CACHE.get(cache_key)
-    if entry is not None and entry[0] is res:
-        return entry[1]
+    with _RESOURCE_CACHE_LOCK:
+        entry = _RESOURCE_CACHE.get(cache_key)
+        if entry is not None and entry[0] is res:
+            return entry[1]
 
     res_attrs = getattr(res, "attributes", None) or {}
     new_attrs = dict(res_attrs)
@@ -51,16 +54,26 @@ def _get_derived_resource(res: Resource, target_name: str) -> Resource:
     schema_url: Optional[str] = getattr(res, "schema_url", None)
     derived = Resource(new_attrs, schema_url)
 
-    if len(_RESOURCE_CACHE) >= _RESOURCE_CACHE_MAX_SIZE:
-        _RESOURCE_CACHE.clear()
-    _RESOURCE_CACHE[cache_key] = (res, derived)
+    with _RESOURCE_CACHE_LOCK:
+        entry = _RESOURCE_CACHE.get(cache_key)
+        if entry is not None and entry[0] is res:
+            return entry[1]
+        if len(_RESOURCE_CACHE) >= _RESOURCE_CACHE_MAX_SIZE:
+            _RESOURCE_CACHE.clear()
+        _RESOURCE_CACHE[cache_key] = (res, derived)
     return derived
 
 
 def _apply_span_service_name(span: Any) -> None:
     """Attach a category-specific service.name Resource to the span for waterfall coloring."""
+    global _LOGGED_MISSING_RESOURCE_ATTR
     res = getattr(span, "resource", None)
-    if res is None or not hasattr(span, "_resource"):
+    if res is None:
+        return
+    if not hasattr(span, "_resource"):
+        if not _LOGGED_MISSING_RESOURCE_ATTR:
+            _LOGGED_MISSING_RESOURCE_ATTR = True
+            logger.debug("tp_trace: Span lacks _resource; skipping per-span service.name override.")
         return
     res_attrs = getattr(res, "attributes", None) or {}
     base_name = str(res_attrs.get("service.name") or "")

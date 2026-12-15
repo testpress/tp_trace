@@ -34,23 +34,25 @@ class _SpanWithoutAttrs:
         (_make_span_mock({"normalized.service": "   "}), "testpress", "testpress"),
         # Unknown service falls back to base_service_name
         (_make_span_mock({"normalized.service": "custom-worker"}), "testpress", "testpress"),
-        # Static categories + whitespace/case insensitivity
-        (_make_span_mock({"normalized.service": "django"}), "testpress", "django"),
-        (_make_span_mock({"normalized.service": "  DJANGO  "}), "testpress", "django"),
+        # Django / root spans keep base_service_name; dependencies use category names
+        (_make_span_mock({"normalized.service": "django"}), "testpress", "testpress"),
+        (_make_span_mock({"normalized.service": "  DJANGO  "}), "testpress", "testpress"),
         (_make_span_mock({"normalized.service": "pgbouncer"}), "testpress", "pgbouncer"),
         (_make_span_mock({"normalized.service": "redis"}), "testpress", "redis"),
         (_make_span_mock({"normalized.service": "REDIS"}), "testpress", "redis"),
         (_make_span_mock({"normalized.service": "celery"}), "testpress", "celery"),
         (_make_span_mock({"normalized.service": "requests"}), "testpress", "http"),
         (_make_span_mock({"normalized.service": " Requests "}), "testpress", "http"),
-        # PostgreSQL primary vs replica + aliases + db.role edge cases
-        (_make_span_mock({"normalized.service": "postgres"}), "testpress", "postgres-primary"),
-        (_make_span_mock({"normalized.service": "postgres", "db.role": "primary"}), "testpress", "postgres-primary"),
-        (_make_span_mock({"normalized.service": "postgres", "db.role": "writer"}), "testpress", "postgres-primary"),
-        (_make_span_mock({"normalized.service": "postgres", "db.role": None}), "testpress", "postgres-primary"),
+        # PostgreSQL DB alias (postgres-default, postgres-slave1) + fallback to db.role
+        (_make_span_mock({"normalized.service": "postgres"}), "testpress", "postgres-default"),
+        (_make_span_mock({"normalized.service": "postgres", "db.instance": "default"}), "testpress", "postgres-default"),
+        (_make_span_mock({"normalized.service": "postgres", "db.instance": "slave1"}), "testpress", "postgres-slave1"),
+        (_make_span_mock({"normalized.service": "postgres", "db.connection_alias": "  SLAVE2 "}), "testpress", "postgres-slave2"),
+        (_make_span_mock({"normalized.service": "postgres", "db.role": "primary"}), "testpress", "postgres-default"),
+        (_make_span_mock({"normalized.service": "postgres", "db.role": None}), "testpress", "postgres-default"),
         (_make_span_mock({"normalized.service": "postgres", "db.role": "replica"}), "testpress", "postgres-replica"),
         (_make_span_mock({"normalized.service": "POSTGRESQL", "db.role": "  REPLICA "}), "testpress", "postgres-replica"),
-        (_make_span_mock({"normalized.service": "postgresql", "db.role": "primary"}), "testpress", "postgres-primary"),
+        (_make_span_mock({"normalized.service": "postgresql", "db.instance": "default", "db.role": "primary"}), "testpress", "postgres-default"),
         # AWS / boto matching
         (_make_span_mock({"normalized.service": "boto"}), "testpress", "aws"),
         (_make_span_mock({"normalized.service": " BOTO "}), "testpress", "aws"),
@@ -73,11 +75,11 @@ def test_safe_exporter_sets_distinct_service_names_in_single_trace():
 
     with tracer.start_as_current_span("GET /api/v3/attempts/", attributes={"normalized.service": "django"}):
         with tracer.start_as_current_span(
-            "SELECT primary", attributes={"normalized.service": "postgres", "db.role": "primary"}
+            "SELECT primary", attributes={"normalized.service": "postgres", "db.instance": "default", "db.role": "primary"}
         ):
             pass
         with tracer.start_as_current_span(
-            "SELECT replica", attributes={"normalized.service": "postgres", "db.role": "replica"}
+            "SELECT replica", attributes={"normalized.service": "postgres", "db.instance": "slave1", "db.role": "replica"}
         ):
             pass
         with tracer.start_as_current_span("REDIS GET", attributes={"normalized.service": "redis"}):
@@ -87,9 +89,9 @@ def test_safe_exporter_sets_distinct_service_names_in_single_trace():
     assert len(spans) == 4
     service_names = {s.name: s.resource.attributes["service.name"] for s in spans}
     assert service_names == {
-        "GET /api/v3/attempts/": "django",
-        "SELECT primary": "postgres-primary",
-        "SELECT replica": "postgres-replica",
+        "GET /api/v3/attempts/": "testpress",
+        "SELECT primary": "postgres-default",
+        "SELECT replica": "postgres-slave1",
         "REDIS GET": "redis",
     }
     for s in spans:
