@@ -60,7 +60,7 @@ def test_django_redis_cache_tracing(memory_exporter):
     span = spans[0]
 
     # Span name must have redis prefix and CLIENT kind
-    assert span.name == "🔸 django_redis.cache.get"
+    assert span.name == "django_redis.cache.get"
     assert span.kind == SpanKind.CLIENT
     assert span.attributes["django.cache.operation"] == "get"
     assert span.attributes["django.cache.key"] == "tenant:subdomain.com"
@@ -192,7 +192,7 @@ def test_redis_request_hook_prefixes_command_span():
     mock_span.is_recording.return_value = True
 
     _tp_trace_redis_request_hook(mock_span, None, ("GET", "key"), {})
-    mock_span.update_name.assert_called_once_with("🔸 GET")
+    mock_span.update_name.assert_called_once_with("GET")
     set_attrs = {call[0][0]: call[0][1] for call in mock_span.set_attribute.call_args_list}
     assert set_attrs.get("db.system") == "redis"
     assert set_attrs.get("db.system.name") == "redis"
@@ -354,7 +354,7 @@ def test_redis_request_hook_full_contract_deterministic():
     mock_span.is_recording.return_value = True
 
     _tp_trace_redis_request_hook(mock_span, None, ("HSET", "users:1", "name", "bala"), {})
-    mock_span.update_name.assert_called_once_with("🔸 HSET")
+    mock_span.update_name.assert_called_once_with("HSET")
 
     attrs = {call[0][0]: call[0][1] for call in mock_span.set_attribute.call_args_list}
     assert attrs["db.system"] == "redis"
@@ -579,11 +579,11 @@ def test_redis_cache_ops_never_leak_cached_values(live_redis_client):
     spans = exporter.get_finished_spans()
     # Only the two cache spans exist -- no raw redis driver span at all
     assert sorted(s.name for s in spans) == [
-        "🔸 django_redis.cache.get",
-        "🔸 django_redis.cache.set",
+        "django_redis.cache.get",
+        "django_redis.cache.set",
     ]
-    set_span = next(s for s in spans if s.name == "🔸 django_redis.cache.set")
-    get_span = next(s for s in spans if s.name == "🔸 django_redis.cache.get")
+    set_span = next(s for s in spans if s.name == "django_redis.cache.set")
+    get_span = next(s for s in spans if s.name == "django_redis.cache.get")
     assert set_span.attributes["db.statement"] == f"SET {key} {secret}"
     assert get_span.attributes["db.statement"] == f"GET {key}"
     for s in spans:

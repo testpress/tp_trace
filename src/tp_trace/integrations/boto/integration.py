@@ -14,10 +14,6 @@ def _tp_trace_boto_request_hook(span: Any, service: str, operation: str, params:
     try:
         if span is not None and getattr(span, "is_recording", lambda: True)():
             name = getattr(span, "name", "")
-            icon = "🪣" if str(service).lower() == "s3" or str(name).startswith("S3.") else "☁️"
-            if name and not name.startswith("🪣") and not name.startswith("☁️"):
-                if hasattr(span, "update_name"):
-                    span.update_name(f"{icon} {name}")
             if hasattr(span, "set_attribute"):
                 norm_svc = "aws-s3" if str(service).lower() == "s3" else f"aws-{str(service).lower()}"
                 span.set_attribute("normalized.service", norm_svc)
@@ -29,15 +25,7 @@ def _tp_trace_boto_request_hook(span: Any, service: str, operation: str, params:
 
 
 def _tp_trace_boto_response_hook(span: Any, service: str, operation: str, result: Any) -> None:
-    try:
-        if span is not None and getattr(span, "is_recording", lambda: True)():
-            name = getattr(span, "name", "")
-            icon = "🪣" if str(service).lower() == "s3" or str(name).startswith("S3.") else "☁️"
-            if name and not name.startswith("🪣") and not name.startswith("☁️"):
-                if hasattr(span, "update_name"):
-                    span.update_name(f"{icon} {name}")
-    except Exception:
-        logger.debug("boto hook error", exc_info=True)
+    return
 
 
 class BotoIntegration(BaseIntegration):

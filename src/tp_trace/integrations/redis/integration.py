@@ -159,7 +159,7 @@ def _tp_trace_redis_request_hook(span: Any, instance: Any, args: Any, kwargs: An
         if span is not None and getattr(span, "is_recording", lambda: True)():
             name = getattr(span, "name", "")
             raw_op = name.replace("🔸", "").replace("REDIS:", "").replace("redis:", "").strip() if name else "command"
-            display_name = f"🔸 {raw_op.upper()}" if raw_op else "🔸 COMMAND"
+            display_name = raw_op.upper() if raw_op else "COMMAND"
             if hasattr(span, "update_name"):
                 span.update_name(display_name)
 
@@ -213,7 +213,7 @@ def _tp_trace_redis_response_hook(span: Any, instance: Any, response: Any) -> No
                         span.set_attribute("db.operation", "PIPELINE")
                         span.set_attribute("db.operation.name", "PIPELINE")
                         if hasattr(span, "update_name"):
-                            span.update_name("🔸 PIPELINE")
+                            span.update_name("PIPELINE")
                     elif attrs.get("db.operation") or attrs.get("db.operation.name"):
                         op_name = str(attrs.get("db.operation") or attrs.get("db.operation.name"))
                         span.set_attribute("normalized.operation", f"redis.{op_name.lower()}")
