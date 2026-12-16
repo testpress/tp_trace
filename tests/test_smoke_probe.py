@@ -30,8 +30,12 @@ def test_smoke_routes_ingestion_storage_and_dependencies_to_selected_hosts(monke
 
     urls = []
     calls_queries = []
+    def _dashboard_uid(path):
+        data = json.loads(path.read_text())
+        return data.get("uid") or data["metadata"]["name"]
+
     dashboards = [
-        {"uid": json.loads(path.read_text())["uid"]}
+        {"uid": _dashboard_uid(path)}
         for path in (Path(__file__).parents[1] / "grafana/dashboards").rglob("*.json")
         if path.name != "_folder.json"
     ]

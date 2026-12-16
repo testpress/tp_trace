@@ -102,9 +102,12 @@ def main():
     for uid in ("tempo", "_IY366MMk"):
         assert request(grafana + "/api/datasources/uid/" + uid + "/health")["status"] == "OK"
     expected = {
-        json.loads(p.read_text())["uid"]
-        for p in (Path(__file__).resolve().parents[2] / "grafana/dashboards").rglob("*.json")
-        if p.name != "_folder.json"
+        (d.get("uid") or d["metadata"]["name"])
+        for d in (
+            json.loads(p.read_text())
+            for p in (Path(__file__).resolve().parents[2] / "grafana/dashboards").rglob("*.json")
+            if p.name != "_folder.json"
+        )
     }
     actual = {item["uid"] for item in request(grafana + "/api/search?type=dash-db")}
     assert expected <= actual, "Missing dashboards: {}".format(expected - actual)
