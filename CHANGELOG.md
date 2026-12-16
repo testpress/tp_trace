@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [0.4.6] - 2026-12-16
+
+- Remove emoji prefixes from trace span names across all integrations.
+- Migrate the N+1 Detail Grafana dashboard from Prometheus to Tempo.
+- Update the Trace Investigation Grafana dashboard to the dashboard.grafana.app/v2 auto-grid format and add v2 dashboard support in tests
+- Use the shared observability-infra local stack with split backend/Collector pins and build the sample app on first startup.
 
 ## [0.4.5] - 2026-12-10
 
