@@ -662,7 +662,7 @@ def test_catalog_keeps_zero_error_rows_for_collector_only_services(tmp_path):
     evaluate(
         tmp_path, expression(FILES[0], 5, "B"),
         [{"series": "apm_calls_total{" + labels + "}", "values": "0+2.5x121"}],
-        [{"labels": "{}", "value": 0}],
+        [{"labels": '{ServiceKey="postgres-defaultdb"}', "value": 0}],
         interval="15s",
     )
 
@@ -1052,3 +1052,56 @@ def test_collector_selector_remembers_missing_instances(tmp_path):
     override = next(o for o in status["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Status")
     mappings = next(p["value"] for p in override["properties"] if p["id"] == "mappings")
     assert mappings[0]["options"]["-1"]["text"] == "Telemetry missing"
+
+
+def test_service_catalog_and_overview_define_7d_baselines():
+    """Verify 7d baseline queries, NaN guards, delta columns, and Unavailable mappings."""
+    catalog_panel = panel("service_catalog.json", 5)
+    targets = {t["refId"]: t for t in catalog_panel["targets"]}
+    for ref in ("E", "F", "G"):
+        assert "offset 7d" in targets[ref]["expr"]
+        assert "0 / 0" in targets[ref]["expr"]
+    assert "or vector(0)" not in targets["B"]["expr"]
+    assert "> 0" in targets["E"]["expr"]
+    assert "> 0" in targets["G"]["expr"]
+
+    aliases = {
+        t["options"]["alias"]
+        for t in catalog_panel["transformations"]
+        if t["id"] == "calculateField"
+    }
+    assert {
+        "Error Rate (7d)",
+        "Error Rate Δ (pp)",
+        "Throughput Δ",
+        "Throughput Δ (%)",
+        "P95 Latency Δ",
+        "P95 Latency Δ (%)",
+    }.issubset(aliases)
+
+    overrides = {
+        o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
+        for o in catalog_panel["fieldConfig"]["overrides"]
+    }
+    for col in (
+        "Throughput (7d)",
+        "Throughput Δ",
+        "Throughput Δ (%)",
+        "Error Rate (7d)",
+        "Error Rate Δ (pp)",
+        "P95 Latency (7d)",
+        "P95 Latency Δ",
+        "P95 Latency Δ (%)",
+    ):
+        assert overrides[col]["noValue"] == "Unavailable"
+
+    for panel_id, ref, legend in (
+        (7, "B", "Error Rate (7d Baseline)"),
+        (10, "C", "Hits (7d Baseline)"),
+        (8, "D", "P95 Latency (7d Baseline)"),
+    ):
+        overview_panel = panel("Supporting Dashboards/service_overview.json", panel_id)
+        target = next(t for t in overview_panel["targets"] if t["refId"] == ref)
+        assert target["legendFormat"] == legend
+        assert "offset 7d" in target["expr"]
+
