@@ -1062,7 +1062,8 @@ def test_service_catalog_and_overview_define_7d_baselines():
         assert "offset 7d" in targets[ref]["expr"]
         assert "0 / 0" in targets[ref]["expr"]
     assert "or vector(0)" not in targets["B"]["expr"]
-    assert ">= 0" in targets["G"]["expr"]
+    assert "> 0" in targets["E"]["expr"]
+    assert "> 0" in targets["G"]["expr"]
 
     aliases = {
         t["options"]["alias"]
