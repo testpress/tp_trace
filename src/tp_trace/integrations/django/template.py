@@ -7,7 +7,6 @@ from typing import Any, Callable, FrozenSet, List, Optional
 from opentelemetry.trace import SpanKind, set_span_in_context
 
 from tp_trace.config import DEFAULT_EXCLUDE_PATTERNS
-from tp_trace.safety import UNTRACED, attempt
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
 from tp_trace.tracing import has_unsampled_recording_parent, traced_span
 
@@ -69,8 +68,11 @@ def traced_template_render(wrapped: Callable, instance: Any, args: Any, kwargs: 
     if has_unsampled_recording_parent():
         return wrapped(*args, **kwargs)
 
-    plan = attempt(_plan_template_render, instance, default=UNTRACED, _label="plan_template_render")
-    if plan is UNTRACED or plan is None:
+    try:
+        plan = _plan_template_render(instance)
+    except Exception:
+        plan = None
+    if plan is None:
         return wrapped(*args, **kwargs)
 
     span_name, span_attrs, new_active = plan
@@ -82,7 +84,10 @@ def traced_template_render(wrapped: Callable, instance: Any, args: Any, kwargs: 
         with traced_span(span_name, kind=SpanKind.INTERNAL, attributes=span_attrs, tracer_name="tp_trace.django"):
             return wrapped(*args, **kwargs)
     finally:
-        attempt(_clear_template_tokens, tokens, _label="clear_render_tokens")
+        try:
+            _clear_template_tokens(tokens)
+        except Exception:
+            pass
 
 
 def _plan_template_render(instance: Any):

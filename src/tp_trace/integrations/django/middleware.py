@@ -15,7 +15,6 @@ from typing import Any, Callable, Optional
 from opentelemetry.trace import SpanKind
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
-from tp_trace.safety import attempt
 from tp_trace.tracing import has_unsampled_recording_parent, traced_span
 
 logger = logging.getLogger("tp_trace.integrations.django.middleware")
@@ -81,9 +80,15 @@ def _make_hook_wrapper(integration: Optional[Any], mw_path: str, mw_short: str, 
             "django.middleware.method": method_name,
             "resource.name": span_name,
         }
-        cfg = attempt(_get_config, default=None, _label="middleware_config")
+        try:
+            cfg = _get_config()
+        except Exception:
+            cfg = None
         if cfg and cfg.tags:
-            attempt(lambda: attrs.update(cfg.tags), _label="merge_tags")
+            try:
+                attrs.update(cfg.tags)
+            except Exception:
+                pass
 
         with traced_span(span_name, kind=SpanKind.INTERNAL, attributes=attrs, tracer_name="tp_trace.django"):
             res = wrapped_call(*a, **k)
@@ -121,7 +126,10 @@ def _make_traced_middleware_factory(integration, mw_path, factory):
                 "django.middleware.method": "__call__",
                 "resource.name": span_name,
             }
-            cfg = attempt(_get_config, default=None, _label="middleware_config")
+            try:
+                cfg = _get_config()
+            except Exception:
+                cfg = None
             if cfg and cfg.tags:
                 try:
                     attrs.update(cfg.tags)
@@ -185,7 +193,10 @@ def _finalize_unended_root_span(official_middleware: Any, request: Any, exc: Bas
             _apply_sanitized_url_attributes(span, request, path=path)
 
             status_code = 500
-            norm_route = attempt(_normalize_route, request, path, default="__unmatched__", _label="normalize_route")
+            try:
+                norm_route = _normalize_route(request, path)
+            except Exception:
+                norm_route = "__unmatched__"
             if not norm_route or norm_route == "__unmatched__":
                 current_ctx_route = get_current_route()
                 if current_ctx_route and current_ctx_route != "__unmatched__":
@@ -233,10 +244,19 @@ def _finalize_unended_root_span(official_middleware: Any, request: Any, exc: Bas
             )
 
             if view_token is not None:
-                attempt(reset_request_view, view_token, _label="reset_view")
+                try:
+                    reset_request_view(view_token)
+                except Exception:
+                    pass
             if route_token is not None:
-                attempt(reset_request_route, route_token, _label="reset_route")
-            attempt(reset_request_tags, _label="reset_tags")
+                try:
+                    reset_request_route(route_token)
+                except Exception:
+                    pass
+            try:
+                reset_request_tags()
+            except Exception:
+                pass
             for attr in ("_tp_request_context", "_tp_resolved_route_view"):
                 try:
                     delattr(request, attr)

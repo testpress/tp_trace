@@ -7,7 +7,7 @@ from contextvars import ContextVar
 from opentelemetry.trace import SpanKind
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
-from tp_trace.safety import attempt, safe_set_attribute
+from tp_trace.safety import safe_set_attribute
 from tp_trace.tracing import suppress_instrumentation, traced_span
 
 logger = logging.getLogger("tp_trace.integrations.django.cache")
@@ -56,7 +56,10 @@ def make_traced_cache_op(op_name: str):
     def _traced_op(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
         # Pre-application telemetry must never prevent the cache operation from
         # running; every step below degrades independently.
-        cfg = attempt(_get_config, default=None, _label="cache_config")
+        try:
+            cfg = _get_config()
+        except Exception:
+            cfg = None
         if cfg and not cfg.cache_enabled:
             return wrapped(*args, **kwargs)
 
@@ -64,7 +67,10 @@ def make_traced_cache_op(op_name: str):
         if _in_cache_span.get():
             return wrapped(*args, **kwargs)
 
-        backend_cls = attempt(getattr, instance.__class__, "__name__", default="cache", _label="cache_backend_cls")
+        try:
+            backend_cls = getattr(instance.__class__, "__name__", "cache")
+        except Exception:
+            backend_cls = "cache"
 
         is_redis = _is_redis_backend(instance)
         if is_redis:

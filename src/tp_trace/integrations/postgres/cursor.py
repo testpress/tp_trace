@@ -11,7 +11,7 @@ from opentelemetry.context import (
 )
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
-from tp_trace.safety import UNTRACED, attempt, safe_set_attribute
+from tp_trace.safety import safe_set_attribute
 from tp_trace.tracing import reentrant_guard, suppress_instrumentation, traced_span
 
 logger = logging.getLogger("tp_trace.integrations.postgres")
@@ -182,7 +182,11 @@ def _emit_db_span(span_name: str, span_attrs: dict, execute_fn: Callable, cursor
     ) as span:
         with suppress_db_instrumentation():
             result = execute_fn()
-        rowcount = attempt(getattr, cursor_obj, "rowcount", default=None, _label="db.rowcount")
+        try:
+            rowcount = getattr(cursor_obj, "rowcount", None)
+        except Exception as exc:
+            logger.debug("tp_trace: db.rowcount failed (%s: %s); degrading", type(exc).__name__, exc, exc_info=True)
+            rowcount = None
         if isinstance(rowcount, int) and rowcount >= 0:
             safe_set_attribute(span, "db.row_count", rowcount)
             safe_set_attribute(span, "db.response.returned_rows", rowcount)
@@ -209,8 +213,14 @@ def tp_trace_django_db_execute_wrapper(
             if not should_trace:
                 return execute(sql, params, many, context)
 
-            db_ctx = attempt(_build_db_span_context, sql, conn, default=UNTRACED, _label="db_span_context")
-            if db_ctx is UNTRACED:
+            try:
+                db_ctx = _build_db_span_context(sql, conn)
+            except Exception as exc:
+                logger.debug(
+                    "tp_trace: db_span_context failed (%s: %s); degrading", type(exc).__name__, exc, exc_info=True
+                )
+                db_ctx = None
+            if db_ctx is None:
                 # Telemetry could not be built. The statement must still run.
                 return execute(sql, params, many, context)
             span_name, span_attrs = db_ctx
@@ -242,13 +252,23 @@ def traced_django_cursor_exec(
                 return wrapped(*args, **kwargs)
 
             sql = args[0] if args else kwargs.get("sql", "")
-            db_ctx = attempt(_build_db_span_context, sql, instance, default=UNTRACED, _label="db_span_context")
-            if db_ctx is UNTRACED:
+            try:
+                db_ctx = _build_db_span_context(sql, instance)
+            except Exception as exc:
+                logger.debug(
+                    "tp_trace: db_span_context failed (%s: %s); degrading", type(exc).__name__, exc, exc_info=True
+                )
+                db_ctx = None
+            if db_ctx is None:
                 # Telemetry could not be built. The statement must still run.
                 return wrapped(*args, **kwargs)
             span_name, span_attrs = db_ctx
 
-            cursor = attempt(getattr, instance, "cursor", default=instance, _label="db.cursor")
+            try:
+                cursor = getattr(instance, "cursor", instance)
+            except Exception as exc:
+                logger.debug("tp_trace: db.cursor failed (%s: %s); degrading", type(exc).__name__, exc, exc_info=True)
+                cursor = instance
             return _emit_db_span(span_name, span_attrs, lambda: wrapped(*args, **kwargs), cursor)
     except Exception as exc:
         # Never retry: the statement has already been executed, and re-running it

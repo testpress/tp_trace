@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 from opentelemetry.trace import StatusCode
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
-from tp_trace.safety import attempt, safe_enrich, safe_set_attribute, safe_set_status
+from tp_trace.safety import safe_enrich, safe_set_attribute, safe_set_status
 from tp_trace.route_context import (
     current_tags,
     ensure_request_tags,
@@ -50,24 +50,29 @@ def _callback_takes_response(callback: Any) -> bool:
 
 def _apply_static_tags(span: Any) -> None:
     """Apply static tags configured on SDKConfig."""
-    cfg = attempt(_get_config, default=None, _label="request_config")
+    try:
+        cfg = _get_config()
+    except Exception:
+        cfg = None
     if cfg and cfg.tags:
         safe_enrich(span, cfg.tags)
 
 
 def _apply_request_callback(span: Any, request: Any = None, response: Any = None) -> None:
     """Invoke the on_request_span callback. Self-contained: never raises."""
-    cfg = attempt(_get_config, default=None, _label="request_config")
+    try:
+        cfg = _get_config()
+    except Exception:
+        cfg = None
     callback = getattr(cfg, "on_request_span", None)
     if callback and request is not None:
-
-        def _invoke() -> None:
+        try:
             if response is not None and _callback_takes_response(callback):
                 callback(span, request, response)
-                return
-            callback(span, request)
-
-        attempt(_invoke, _label="on_request_span")
+            else:
+                callback(span, request)
+        except Exception:
+            pass
 
     try:
         inst = getattr(request, "institute", None)
@@ -268,15 +273,18 @@ def _prime_request(span: Any, request: Any) -> Any:
     read-only ``trace_id`` property must degrade to "run the application
     anyway", never prevent it from executing at all.
     """
-    span_ctx = attempt(span.get_span_context, default=None, _label="prime_span_context")
+    try:
+        span_ctx = span.get_span_context()
+    except Exception:
+        span_ctx = None
 
-    def _bind() -> None:
+    try:
         if span_ctx is not None:
             request.trace_id = _format_trace_id(span_ctx.trace_id)
             request.span_id = _format_span_id(span_ctx.span_id)
         _apply_static_tags(span)
-
-    attempt(_bind, _label="prime_request")
+    except Exception:
+        pass
     return span_ctx
 
 
@@ -516,7 +524,10 @@ def _apply_sanitized_url_attributes(
         raw_url = path
 
     if cfg is None:
-        cfg = attempt(_get_config, default=None, _label="request_config")
+        try:
+            cfg = _get_config()
+        except Exception:
+            cfg = None
     query_mode = getattr(cfg, "query_mode", "expose") if cfg else "expose"
     sanitized = sanitize_url(raw_url, mode=query_mode)
     url_path = path
@@ -585,7 +596,10 @@ def _tp_trace_django_request_hook(span: Any, request: Any) -> None:
             pass
 
         # 2. Context tokens & single pre-resolution
-        cfg = attempt(_get_config, default=None, _label="request_config")
+        try:
+            cfg = _get_config()
+        except Exception:
+            cfg = None
         method = _request_method(request)
         path = getattr(request, "path", "/")
 
@@ -655,7 +669,10 @@ def _tp_trace_django_request_hook(span: Any, request: Any) -> None:
         else:
             start_span_name = f"{method} {path}"
 
-        attempt(span.update_name, start_span_name)
+        try:
+            span.update_name(start_span_name)
+        except Exception:
+            pass
         safe_set_attribute(span, "resource.name", start_span_name)
         safe_set_attribute(span, "normalized.operation", start_span_name)
     except Exception:
@@ -686,25 +703,33 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
         if span is None:
             return
 
-        cfg = attempt(_get_config, default=None, _label="request_config")
-        method = attempt(_request_method, request, default="GET", _label="request.method")
+        try:
+            cfg = _get_config()
+        except Exception:
+            cfg = None
+        try:
+            method = _request_method(request)
+        except Exception:
+            method = "GET"
         path = getattr(request, "path", "/")
 
         duration_ms = ((time.monotonic() - start_time) * 1000.0) if start_time else 0.0
         safe_set_attribute(span, "http.request.duration_ms", duration_ms)
 
-        status_code = attempt(getattr, response, "status_code", default=200, _label="response.status_code")
-        status_code = attempt(int, status_code, default=200, _label="response.status_code.int")
+        try:
+            status_code = getattr(response, "status_code", 200)
+        except Exception:
+            status_code = 200
+        try:
+            status_code = int(status_code)
+        except Exception:
+            status_code = 200
         error = status_code >= 500
 
-        norm_route, _, view_name = attempt(
-            _resolve_request_route_and_view,
-            request,
-            path,
-            method,
-            default=("__unmatched__", None, "view"),
-            _label="resolve_route_view",
-        )
+        try:
+            norm_route, _, view_name = _resolve_request_route_and_view(request, path, method)
+        except Exception:
+            norm_route, view_name = "__unmatched__", "view"
         if not norm_route or norm_route == "__unmatched__":
             current_ctx_route = get_current_route()
             if current_ctx_route and current_ctx_route != "__unmatched__":
@@ -716,7 +741,10 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
             f"{method} {status_code}" if (not norm_route or norm_route == "__unmatched__") else f"{method} {norm_route}"
         )
         final_route = str(status_code) if (not norm_route or norm_route == "__unmatched__") else norm_route
-        attempt(span.update_name, final_span_name, _label="update_span_name")
+        try:
+            span.update_name(final_span_name)
+        except Exception:
+            pass
 
         sanitized, target_url, url_path = _apply_sanitized_url_attributes(span, request, cfg=cfg, path=path)
 
@@ -733,46 +761,46 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
         safe_set_attribute(span, "normalized.service", "django")
         safe_set_attribute(span, "normalized.operation", final_span_name)
 
-        def _set_phrase() -> None:
+        try:
             import http
 
             phrase = http.HTTPStatus(status_code).phrase
             safe_set_attribute(span, "http.status_text", phrase)
             safe_set_attribute(span, "http.response.status_text", phrase)
+        except Exception:
+            pass
 
-        attempt(_set_phrase, _label="status_text")
-
-        def _set_user() -> None:
+        try:
             user = getattr(request, "user", None)
-            if user is None:
-                return
-            try:
-                from django.utils.functional import SimpleLazyObject
+            if user is not None:
+                try:
+                    from django.utils.functional import SimpleLazyObject
 
-                if isinstance(user, SimpleLazyObject):
-                    if hasattr(request, "_cached_user"):
-                        user = request._cached_user
-                    else:
-                        return
-            except Exception:
-                pass
+                    if isinstance(user, SimpleLazyObject):
+                        if hasattr(request, "_cached_user"):
+                            user = request._cached_user
+                        else:
+                            user = None
+                except Exception:
+                    pass
 
-            is_auth = False
-            try:
-                is_auth_attr = getattr(user, "is_authenticated", False)
-                is_auth = is_auth_attr() if callable(is_auth_attr) else bool(is_auth_attr)
-            except Exception:
-                pass
+                if user is not None:
+                    is_auth = False
+                    try:
+                        is_auth_attr = getattr(user, "is_authenticated", False)
+                        is_auth = is_auth_attr() if callable(is_auth_attr) else bool(is_auth_attr)
+                    except Exception:
+                        pass
 
-            if is_auth:
-                user_id = str(getattr(user, "pk", getattr(user, "id", "")))
-                if user_id:
-                    safe_set_attribute(span, "usr.id", user_id)
-                    safe_set_attribute(span, "user.id", user_id)
-                    safe_set_attribute(span, "enduser.id", user_id)
-                safe_set_attribute(span, "user.is_authenticated", True)
-
-        attempt(_set_user, _label="user_attrs")
+                    if is_auth:
+                        user_id = str(getattr(user, "pk", getattr(user, "id", "")))
+                        if user_id:
+                            safe_set_attribute(span, "usr.id", user_id)
+                            safe_set_attribute(span, "user.id", user_id)
+                            safe_set_attribute(span, "enduser.id", user_id)
+                        safe_set_attribute(span, "user.is_authenticated", True)
+        except Exception:
+            pass
         _apply_request_callback(span, request, response)
 
         if error:
@@ -783,18 +811,20 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
             safe_set_attribute(span, "error", False)
             safe_set_status(span, StatusCode.OK)
 
-        span_ctx = attempt(span.get_span_context, default=None, _label="response_span_ctx")
+        try:
+            span_ctx = span.get_span_context()
+        except Exception:
+            span_ctx = None
         if span_ctx is not None and (hasattr(response, "headers") or hasattr(response, "__setitem__")):
             trace_id_hex = _format_trace_id(span_ctx.trace_id)
             span_id_hex = _format_span_id(span_ctx.span_id)
-
-            def _set_headers() -> None:
+            try:
                 response["X-Trace-ID"] = trace_id_hex
                 response["X-Span-ID"] = span_id_hex
                 trace_flags = f"{span_ctx.trace_flags:02x}"
                 response["traceparent"] = f"00-{trace_id_hex}-{span_id_hex}-{trace_flags}"
-
-            attempt(_set_headers, _label="trace_headers")
+            except Exception:
+                pass
     except Exception:
         logger.debug("Error in django response hook", exc_info=True)
     finally:
@@ -808,10 +838,19 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
             except Exception:
                 pass
         if view_token is not None:
-            attempt(reset_request_view, view_token, _label="reset_view")
+            try:
+                reset_request_view(view_token)
+            except Exception:
+                pass
         if route_token is not None:
-            attempt(reset_request_route, route_token, _label="reset_route")
-        attempt(reset_request_tags, _label="reset_tags")
+            try:
+                reset_request_route(route_token)
+            except Exception:
+                pass
+        try:
+            reset_request_tags()
+        except Exception:
+            pass
         for attr in ("_tp_request_context", "_tp_resolved_route_view"):
             try:
                 delattr(request, attr)

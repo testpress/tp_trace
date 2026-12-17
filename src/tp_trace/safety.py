@@ -93,17 +93,42 @@ def attempt(
 
 def safe_set_attribute(span: Any, key: str, value: Any) -> None:
     """Set a span attribute; never raise."""
-    attempt(span.set_attribute, key, value, _label=f"set_attribute({key})")
+    try:
+        span.set_attribute(key, value)
+    except Exception as exc:
+        logger.debug(
+            "tp_trace: telemetry step set_attribute(%s) failed (%s: %s); degrading",
+            key,
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
 
 
 def safe_set_status(span: Any, status: Any, description: Optional[str] = None) -> None:
     """Set a span status; never raise."""
-    attempt(span.set_status, status, description, _label="set_status")
+    try:
+        span.set_status(status, description)
+    except Exception as exc:
+        logger.debug(
+            "tp_trace: telemetry step set_status failed (%s: %s); degrading",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
 
 
 def safe_record_exception(span: Any, exc: BaseException) -> None:
     """Record an exception on a span; never raise."""
-    attempt(span.record_exception, exc, _label="record_exception")
+    try:
+        span.record_exception(exc)
+    except Exception as err:
+        logger.debug(
+            "tp_trace: telemetry step record_exception failed (%s: %s); degrading",
+            type(err).__name__,
+            err,
+            exc_info=True,
+        )
 
 
 def find_exception(exc: BaseException) -> BaseException:
@@ -129,7 +154,15 @@ def find_exception(exc: BaseException) -> BaseException:
 
 def safe_update_name(span: Any, name: str) -> None:
     """Rename a span; never raise."""
-    attempt(span.update_name, name, _label="update_name")
+    try:
+        span.update_name(name)
+    except Exception as exc:
+        logger.debug(
+            "tp_trace: telemetry step update_name failed (%s: %s); degrading",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
 
 
 def safe_enrich(span: Any, attributes: Any) -> None:
@@ -141,10 +174,17 @@ def safe_enrich(span: Any, attributes: Any) -> None:
     """
     if not attributes:
         return
-    attempt(
-        lambda: [span.set_attribute(k, v) for k, v in dict(attributes).items()],
-        _label="enrich",
-    )
+    try:
+        items = attributes.items() if hasattr(attributes, "items") else dict(attributes).items()
+        for k, v in items:
+            span.set_attribute(k, v)
+    except Exception as exc:
+        logger.debug(
+            "tp_trace: telemetry step enrich failed (%s: %s); degrading",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
 
 
 __all__ = [

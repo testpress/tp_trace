@@ -19,7 +19,7 @@ from tp_trace.route_context import (
     set_request_route,
     set_request_view,
 )
-from tp_trace.safety import UNTRACED, attempt, safe_enrich, safe_set_attribute, safe_update_name
+from tp_trace.safety import safe_enrich, safe_set_attribute, safe_update_name
 from tp_trace.tracing import has_unsampled_recording_parent, traced_span
 
 from .request import _request_method, _resolve_request_route_and_view
@@ -43,7 +43,10 @@ def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any
     if has_unsampled_recording_parent():
         return _run_unsampled_get_response(wrapped, request, args, kwargs)
 
-    initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
+    try:
+        initial_route = getattr(request, "path", "/")
+    except Exception:
+        initial_route = "/"
 
     with traced_span(
         "django.view",
@@ -57,14 +60,10 @@ def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any
         try:
             response = wrapped(*args, **kwargs)
         except Exception:
-            norm_route, _, _ = attempt(
-                _resolve_request_route_and_view,
-                request,
-                initial_route,
-                method,
-                default=(initial_route, None, "view"),
-                _label="resolve_route_view",
-            )
+            try:
+                norm_route, _, _ = _resolve_request_route_and_view(request, initial_route, method)
+            except Exception:
+                norm_route = initial_route
             if norm_route and norm_route != "__unmatched__":
                 safe_set_attribute(span, "http.route", norm_route)
             raise
@@ -74,14 +73,10 @@ def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any
         # Post-application enrichment must never alter the result. Each step
         # degrades independently so a failure here cannot affect what the
         # application returned.
-        norm_route, _, raw_view_name = attempt(
-            _resolve_request_route_and_view,
-            request,
-            initial_route,
-            method,
-            default=(initial_route, None, "view"),
-            _label="resolve_route_view",
-        )
+        try:
+            norm_route, _, raw_view_name = _resolve_request_route_and_view(request, initial_route, method)
+        except Exception:
+            norm_route, raw_view_name = initial_route, "view"
 
         safe_update_name(span, f"django.view.{raw_view_name}")
         safe_set_attribute(span, "django.view", raw_view_name)
@@ -116,8 +111,11 @@ def traced_view_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs: An
 
         # Planning is a single guarded phase: a failure anywhere in it falls back to
         # a plain dispatch rather than partially instrumenting the view.
-        plan = attempt(_build_dispatch_plan, instance, wrapped, args, kwargs, default=UNTRACED, _label="dispatch_plan")
-        if plan is UNTRACED:
+        try:
+            plan = _build_dispatch_plan(instance, wrapped, args, kwargs)
+        except Exception:
+            plan = None
+        if plan is None:
             return wrapped(*args, **kwargs)
 
         view_cls_name = plan.attrs.get("django.view.class") or "View"
@@ -150,7 +148,10 @@ def traced_view_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs: An
 
 
 def _run_unsampled_get_response(wrapped: Callable, request: Any, args: Any, kwargs: Any) -> Any:
-    initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
+    try:
+        initial_route = getattr(request, "path", "/")
+    except Exception:
+        initial_route = "/"
     _, route_token, view_token = _bind_get_response_context(request, initial_route)
     try:
         response = wrapped(*args, **kwargs)
@@ -161,8 +162,11 @@ def _run_unsampled_get_response(wrapped: Callable, request: Any, args: Any, kwar
 
 
 def _run_unsampled_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
-    target = attempt(_resolve_dispatch_target, instance, args, kwargs, default=UNTRACED, _label="dispatch_target")
-    if target is UNTRACED:
+    try:
+        target = _resolve_dispatch_target(instance, args, kwargs)
+    except Exception:
+        target = None
+    if target is None:
         return wrapped(*args, **kwargs)
     _, _, full_view_name, request, _, _, handler_method, _ = target
     exact_view = f"{full_view_name}.{handler_method}" if handler_method else full_view_name
@@ -178,15 +182,14 @@ def _run_unsampled_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs:
 
 
 def _bind_get_response_context(request: Any, initial_route: str) -> Tuple[str, Any, Any]:
-    method = attempt(_request_method, request, default="GET", _label="request.method")
-    pre_route, resolved_view, _ = attempt(
-        _resolve_request_route_and_view,
-        request,
-        initial_route,
-        method,
-        default=(initial_route, None, "view"),
-        _label="resolve_route_view",
-    )
+    try:
+        method = _request_method(request)
+    except Exception:
+        method = "GET"
+    try:
+        pre_route, resolved_view, _ = _resolve_request_route_and_view(request, initial_route, method)
+    except Exception:
+        pre_route, resolved_view = initial_route, None
     route_token = (
         set_request_route(pre_route, method)
         if pre_route
@@ -201,16 +204,18 @@ def _bind_get_response_context(request: Any, initial_route: str) -> Tuple[str, A
 def _bind_dispatch_route(request: Any) -> Tuple[Optional[str], Any]:
     if request is None:
         return None, None
-    initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
-    req_method = attempt(_request_method, request, default="GET", _label="request.method")
-    norm_route, _, _ = attempt(
-        _resolve_request_route_and_view,
-        request,
-        initial_route,
-        req_method,
-        default=("__unmatched__", None, "view"),
-        _label="resolve_route_view",
-    )
+    try:
+        initial_route = getattr(request, "path", "/")
+    except Exception:
+        initial_route = "/"
+    try:
+        req_method = _request_method(request)
+    except Exception:
+        req_method = "GET"
+    try:
+        norm_route, _, _ = _resolve_request_route_and_view(request, initial_route, req_method)
+    except Exception:
+        norm_route = "__unmatched__"
     if norm_route and norm_route != "__unmatched__":
         if current_route.get() != norm_route or current_method.get() != req_method:
             return norm_route, set_request_route(norm_route, req_method)
@@ -241,7 +246,10 @@ def _apply_tags(span):
     Callers run this *before* the application call, so the config lookup is
     guarded here rather than at each call site.
     """
-    cfg = attempt(_get_config, default=None, _label="view_config")
+    try:
+        cfg = _get_config()
+    except Exception:
+        cfg = None
     if cfg and cfg.tags:
         safe_enrich(span, cfg.tags)
 
@@ -287,23 +295,38 @@ def _resolve_dispatch_target(
     instance: Any, args: Any, kwargs: Any
 ) -> Tuple[str, str, str, Any, str, Any, Optional[str], Optional[Callable]]:
     """Extract the view class, request, and candidate handler for a dispatch call."""
-    view_cls = attempt(getattr, instance.__class__, "__name__", default="View", _label="view_cls")
-    view_module = attempt(getattr, instance.__class__, "__module__", default="", _label="view_module")
-    full_view_name = attempt(
-        lambda: f"{view_module}.{view_cls}" if view_module else view_cls,
-        default=view_cls,
-        _label="full_view_name",
-    )
+    try:
+        view_cls = getattr(instance.__class__, "__name__", "View")
+    except Exception:
+        view_cls = "View"
+    try:
+        view_module = getattr(instance.__class__, "__module__", "")
+    except Exception:
+        view_module = ""
+    try:
+        full_view_name = f"{view_module}.{view_cls}" if view_module else view_cls
+    except Exception:
+        full_view_name = view_cls
 
     request = args[0] if args else kwargs.get("request")
-    method = attempt(_request_method, request, default="GET", _label="request.method")
+    try:
+        method = _request_method(request)
+    except Exception:
+        method = "GET"
     method = method.lower() if isinstance(method, str) else "get"
 
-    action = attempt(getattr, instance, "action", default=None, _label="view.action")
+    try:
+        action = getattr(instance, "action", None)
+    except Exception:
+        action = None
     handler_method: Optional[str] = action if action and hasattr(instance, action) else method
-    handler = (
-        attempt(getattr, instance, handler_method, default=None, _label="view.handler") if handler_method else None
-    )
+    if handler_method:
+        try:
+            handler = getattr(instance, handler_method, None)
+        except Exception:
+            handler = None
+    else:
+        handler = None
     if not (handler and callable(handler) and not getattr(handler, "_tp_traced", False)):
         handler = None
         handler_method = None
@@ -322,9 +345,10 @@ def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: An
     view_module, view_cls, full_view_name, _, method, action, handler_method, handler = _resolve_dispatch_target(
         instance, args, kwargs
     )
-    dispatch_cls = attempt(
-        _resolve_dispatch_owner, wrapped, full_view_name, default=full_view_name, _label="dispatch_cls"
-    )
+    try:
+        dispatch_cls = _resolve_dispatch_owner(wrapped, full_view_name)
+    except Exception:
+        dispatch_cls = full_view_name
 
     dispatch_span_name = f"{dispatch_cls}.dispatch"
     dispatch_attrs = {
@@ -339,7 +363,10 @@ def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: An
     if handler is None or handler_method is None:
         return _DispatchPlan(span_name=dispatch_span_name, attrs=dispatch_attrs, action=action, handler=None)
 
-    snake_cls = attempt(_to_snake_case, view_cls, default=view_cls, _label="view.snake")
+    try:
+        snake_cls = _to_snake_case(view_cls)
+    except Exception:
+        snake_cls = view_cls
     handler_span_name = (
         f"{view_module}.{snake_cls}.{handler_method}" if view_module else f"{snake_cls}.{handler_method}"
     )
@@ -389,19 +416,30 @@ def _invoke_with_traced_handler(instance: Any, wrapped: Callable, args: Any, kwa
             return h_res
 
     setattr(_traced_handler, "_tp_traced", True)
-    orig_action_handler = attempt(getattr, instance, handler_method, default=None, _label="orig_action_handler")
-    orig_method_handler = (
-        attempt(getattr, instance, method, default=None, _label="orig_method_handler")
-        if method and method != handler_method
-        else None
-    )
+    try:
+        orig_action_handler = getattr(instance, handler_method, None)
+    except Exception:
+        orig_action_handler = None
+    if method and method != handler_method:
+        try:
+            orig_method_handler = getattr(instance, method, None)
+        except Exception:
+            orig_method_handler = None
+    else:
+        orig_method_handler = None
     inst_dict = getattr(instance, "__dict__", None)
     had_action_in_dict = inst_dict is not None and handler_method in inst_dict
     had_method_in_dict = inst_dict is not None and method is not None and method in inst_dict
 
-    attempt(setattr, instance, handler_method, _traced_handler, _label="bind_handler")
+    try:
+        setattr(instance, handler_method, _traced_handler)
+    except Exception:
+        pass
     if orig_method_handler is not None and method is not None:
-        attempt(setattr, instance, method, _traced_handler, _label="bind_method")
+        try:
+            setattr(instance, method, _traced_handler)
+        except Exception:
+            pass
     try:
         res = wrapped(*args, **kwargs)
         _bind_response_parent(res)
@@ -409,12 +447,24 @@ def _invoke_with_traced_handler(instance: Any, wrapped: Callable, args: Any, kwa
     finally:
         if had_action_in_dict:
             if orig_action_handler is not None:
-                attempt(setattr, instance, handler_method, orig_action_handler, _label="restore_handler")
+                try:
+                    setattr(instance, handler_method, orig_action_handler)
+                except Exception:
+                    pass
         else:
-            attempt(delattr, instance, handler_method, _label="del_handler")
+            try:
+                delattr(instance, handler_method)
+            except Exception:
+                pass
 
         if orig_method_handler is not None and method is not None:
             if had_method_in_dict:
-                attempt(setattr, instance, method, orig_method_handler, _label="restore_method")
+                try:
+                    setattr(instance, method, orig_method_handler)
+                except Exception:
+                    pass
             else:
-                attempt(delattr, instance, method, _label="del_method")
+                try:
+                    delattr(instance, method)
+                except Exception:
+                    pass
