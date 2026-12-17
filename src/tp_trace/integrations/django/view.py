@@ -5,18 +5,202 @@ import re
 import weakref
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from opentelemetry.trace import SpanKind, get_current_span
 
+from tp_trace.config_access import get_config as _get_config, set_config as set_config
 from tp_trace.route_context import reset_request_route, reset_request_view, set_request_route, set_request_view
 from tp_trace.safety import UNTRACED, attempt, safe_enrich, safe_set_attribute, safe_update_name
-from tp_trace.tracing import traced_span
-from tp_trace.config_access import get_config as _get_config, set_config as set_config
+from tp_trace.tracing import has_unsampled_recording_parent, traced_span
 
 from .request import _format_view_from_match, _normalize_route, _request_method, _resolve_view_name
 
 _in_view_dispatch: ContextVar[bool] = ContextVar("in_view_dispatch", default=False)
+_RESPONSE_PARENT_SPANS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+_VIEW_SETUP_ATTRS = {
+    "span.type": "web",
+    "component": "django",
+    "django.view.method": "setup",
+    "resource.name": "django.views.generic.base.View.setup",
+}
+
+
+def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
+    request = args[0] if args else kwargs.get("request")
+    if request is None:
+        return wrapped(*args, **kwargs)
+
+    if has_unsampled_recording_parent():
+        return _run_unsampled_get_response(wrapped, request, args, kwargs)
+
+    initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
+
+    with traced_span(
+        "django.view",
+        kind=SpanKind.INTERNAL,
+        attributes={"span.type": "web", "component": "django", "django.view": "view", "http.route": initial_route},
+        tracer_name="tp_trace.django",
+    ) as span:
+        _apply_tags(span)
+        method, route_token, view_token = _bind_get_response_context(request, initial_route)
+
+        try:
+            response = wrapped(*args, **kwargs)
+        except Exception:
+            norm_route = attempt(
+                _normalize_route, request, initial_route, default=initial_route, _label="normalize_route"
+            )
+            if norm_route and norm_route != "__unmatched__":
+                safe_set_attribute(span, "http.route", norm_route)
+            raise
+        finally:
+            _unbind_request_context(route_token, view_token)
+
+        # Post-application enrichment must never alter the result. Each step
+        # degrades independently so a failure here cannot affect what the
+        # application returned.
+        raw_view_name = attempt(_resolve_view_name, request, method, default="view", _label="view_name")
+        norm_route = attempt(_normalize_route, request, initial_route, default=initial_route, _label="normalize_route")
+
+        safe_update_name(span, f"django.view.{raw_view_name}")
+        safe_set_attribute(span, "django.view", raw_view_name)
+        safe_set_attribute(span, "django.view.name", raw_view_name)
+        safe_set_attribute(span, "resource.name", raw_view_name)
+        safe_set_attribute(span, "http.route", norm_route)
+        safe_set_attribute(span, "http.request.method", method.upper())
+        _bind_response_parent(response)
+        return response
+
+
+def traced_view_setup(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
+    if has_unsampled_recording_parent():
+        return wrapped(*args, **kwargs)
+    with traced_span(
+        "django.views.generic.base.View.setup",
+        kind=SpanKind.INTERNAL,
+        attributes=_VIEW_SETUP_ATTRS,
+        tracer_name="tp_trace.django",
+    ):
+        return wrapped(*args, **kwargs)
+
+
+def traced_view_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
+    if _in_view_dispatch.get():
+        return wrapped(*args, **kwargs)
+
+    token = _in_view_dispatch.set(True)
+    try:
+        if has_unsampled_recording_parent():
+            return _run_unsampled_dispatch(wrapped, instance, args, kwargs)
+
+        # Planning is a single guarded phase: a failure anywhere in it falls back to
+        # a plain dispatch rather than partially instrumenting the view.
+        plan = attempt(_build_dispatch_plan, instance, wrapped, args, kwargs, default=UNTRACED, _label="dispatch_plan")
+        if plan is UNTRACED:
+            return wrapped(*args, **kwargs)
+
+        view_cls_name = plan.attrs.get("django.view.class") or "View"
+        exact_view = f"{view_cls_name}.{plan.handler_method}" if plan.handler_method else view_cls_name
+        view_token = set_request_view(exact_view)
+        route_token = None
+        try:
+            with traced_span(
+                plan.span_name, kind=SpanKind.INTERNAL, attributes=plan.attrs, tracer_name="tp_trace.django"
+            ) as dispatch_span:
+                _apply_tags(dispatch_span)
+                if plan.action:
+                    safe_set_attribute(dispatch_span, "django.view.action", str(plan.action))
+
+                request = args[0] if args else kwargs.get("request")
+                norm_route, route_token = _bind_dispatch_route(request)
+                if norm_route:
+                    safe_set_attribute(dispatch_span, "http.route", norm_route)
+
+                if plan.handler is None:
+                    res = wrapped(*args, **kwargs)
+                    _bind_response_parent(res)
+                    return res
+
+                return _invoke_with_traced_handler(instance, wrapped, args, kwargs, plan)
+        finally:
+            _unbind_request_context(route_token, view_token)
+    finally:
+        _in_view_dispatch.reset(token)
+
+
+def _run_unsampled_get_response(wrapped: Callable, request: Any, args: Any, kwargs: Any) -> Any:
+    initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
+    _, route_token, view_token = _bind_get_response_context(request, initial_route)
+    try:
+        response = wrapped(*args, **kwargs)
+    finally:
+        _unbind_request_context(route_token, view_token)
+    _bind_response_parent(response)
+    return response
+
+
+def _run_unsampled_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
+    target = attempt(_resolve_dispatch_target, instance, args, kwargs, default=UNTRACED, _label="dispatch_target")
+    if target is UNTRACED:
+        return wrapped(*args, **kwargs)
+    _, _, full_view_name, request, _, _, handler_method, _ = target
+    exact_view = f"{full_view_name}.{handler_method}" if handler_method else full_view_name
+    view_token = set_request_view(exact_view)
+    route_token = None
+    try:
+        _, route_token = _bind_dispatch_route(request)
+        res = wrapped(*args, **kwargs)
+        _bind_response_parent(res)
+        return res
+    finally:
+        _unbind_request_context(route_token, view_token)
+
+
+def _bind_get_response_context(request: Any, initial_route: str) -> Tuple[str, Any, Any]:
+    method = attempt(_request_method, request, default="GET", _label="request.method")
+    pre_route = attempt(_normalize_route, request, initial_route, default=initial_route, _label="normalize_route")
+    route_token = set_request_route(pre_route, method) if pre_route and pre_route != "__unmatched__" else None
+    match = attempt(getattr, request, "resolver_match", default=None, _label="resolver_match")
+    resolved_view = (
+        attempt(_format_view_from_match, match, method, default=None, _label="view_format") if match else None
+    )
+    view_token = set_request_view(resolved_view) if resolved_view else None
+    return method, route_token, view_token
+
+
+def _bind_dispatch_route(request: Any) -> Tuple[Optional[str], Any]:
+    if not request:
+        return None, None
+    norm_route = attempt(
+        _normalize_route,
+        request,
+        getattr(request, "path", "/"),
+        default="__unmatched__",
+        _label="normalize_route",
+    )
+    if norm_route and norm_route != "__unmatched__":
+        req_method = attempt(_request_method, request, default="GET", _label="request.method")
+        return norm_route, set_request_route(norm_route, req_method)
+    return None, None
+
+
+def _unbind_request_context(route_token: Any, view_token: Any) -> None:
+    if view_token is not None:
+        reset_request_view(view_token)
+    if route_token is not None:
+        reset_request_route(route_token)
+
+
+def _bind_response_parent(response: Any) -> None:
+    try:
+        if response is not None and hasattr(response, "render") and not getattr(response, "is_rendered", False):
+            curr = get_current_span()
+            if curr and curr.is_recording():
+                _RESPONSE_PARENT_SPANS[response] = curr
+    except Exception:
+        pass
 
 
 def _apply_tags(span):
@@ -30,92 +214,11 @@ def _apply_tags(span):
         safe_enrich(span, cfg.tags)
 
 
-_RESPONSE_PARENT_SPANS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-
-
-def _bind_response_parent(response: Any) -> None:
-    if response is not None and hasattr(response, "render") and not getattr(response, "is_rendered", False):
-        curr = get_current_span()
-        if curr and curr.is_recording():
-            try:
-                _RESPONSE_PARENT_SPANS[response] = curr
-            except Exception:
-                pass
-
-
 @functools.lru_cache(maxsize=512)
 def _to_snake_case(name: str) -> str:
     """Convert CamelCase view class name to snake_case (memoized for high throughput)."""
     s1 = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
-
-
-def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
-    request = args[0] if args else kwargs.get("request")
-    if request is None:
-        return wrapped(*args, **kwargs)
-
-    initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
-
-    with traced_span(
-        "django.view",
-        kind=SpanKind.INTERNAL,
-        attributes={"span.type": "web", "component": "django", "django.view": "view", "http.route": initial_route},
-        tracer_name="tp_trace.django",
-    ) as span:
-        _apply_tags(span)
-        method = attempt(_request_method, request, default="GET", _label="request.method")
-        pre_route = attempt(_normalize_route, request, initial_route, default=initial_route, _label="normalize_route")
-        route_token = None
-        if pre_route and pre_route != "__unmatched__":
-            route_token = set_request_route(pre_route, method)
-        match = attempt(getattr, request, "resolver_match", default=None, _label="resolver_match")
-        resolved_view = (
-            attempt(_format_view_from_match, match, method, default=None, _label="view_format") if match else None
-        )
-        view_token = set_request_view(resolved_view) if resolved_view else None
-
-        try:
-            response = wrapped(*args, **kwargs)
-        except Exception:
-            norm_route = attempt(
-                _normalize_route, request, initial_route, default=initial_route, _label="normalize_route"
-            )
-            if norm_route and norm_route != "__unmatched__":
-                safe_set_attribute(span, "http.route", norm_route)
-            raise
-        finally:
-            if view_token is not None:
-                reset_request_view(view_token)
-            if route_token is not None:
-                reset_request_route(route_token)
-        # Post-application enrichment must never alter the result. Each step
-        # degrades independently so a failure here cannot affect what the
-        # application returned.
-        raw_view_name = attempt(_resolve_view_name, request, method, default="view", _label="view_name")
-        norm_route = attempt(_normalize_route, request, initial_route, default=initial_route, _label="normalize_route")
-
-        safe_update_name(span, f"django.view.{raw_view_name}")
-        safe_set_attribute(span, "django.view", raw_view_name)
-        safe_set_attribute(span, "django.view.name", raw_view_name)
-        safe_set_attribute(span, "resource.name", raw_view_name)
-        safe_set_attribute(span, "http.route", norm_route)
-        safe_set_attribute(span, "http.request.method", method.upper())
-        attempt(_bind_response_parent, response, _label="bind_response_parent")
-        return response
-
-
-def traced_view_setup(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
-    span_name = "django.views.generic.base.View.setup"
-    attrs = {
-        "span.type": "web",
-        "component": "django",
-        "django.view.method": "setup",
-        "resource.name": span_name,
-    }
-    with traced_span(span_name, kind=SpanKind.INTERNAL, attributes=attrs, tracer_name="tp_trace.django"):
-        res = wrapped(*args, **kwargs)
-        return res
 
 
 def _resolve_dispatch_owner(wrapped: Callable, fallback: str) -> str:
@@ -148,14 +251,10 @@ class _DispatchPlan:
     handler_attrs: Optional[Dict[str, Any]] = None
 
 
-def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: Any) -> _DispatchPlan:
-    """Prepare everything ``traced_view_dispatch`` needs before the app runs.
-
-    Introspection of a Django view is not guaranteed to be safe: views may use
-    properties, descriptors, or dynamic ``__getattribute__``. Building the plan
-    in one function means a single guard covers the whole phase, instead of
-    wrapping each lookup and risking a half-applied plan that blocks dispatch.
-    """
+def _resolve_dispatch_target(
+    instance: Any, args: Any, kwargs: Any
+) -> Tuple[str, str, str, Any, str, Any, Optional[str], Optional[Callable]]:
+    """Extract the view class, request, and candidate handler for a dispatch call."""
     view_cls = attempt(getattr, instance.__class__, "__name__", default="View", _label="view_cls")
     view_module = attempt(getattr, instance.__class__, "__module__", default="", _label="view_module")
     full_view_name = attempt(
@@ -168,10 +267,32 @@ def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: An
     method = attempt(_request_method, request, default="GET", _label="request.method")
     method = method.lower() if isinstance(method, str) else "get"
 
+    action = attempt(getattr, instance, "action", default=None, _label="view.action")
+    handler_method: Optional[str] = action if action and hasattr(instance, action) else method
+    handler = (
+        attempt(getattr, instance, handler_method, default=None, _label="view.handler") if handler_method else None
+    )
+    if not (handler and callable(handler) and not getattr(handler, "_tp_traced", False)):
+        handler = None
+        handler_method = None
+
+    return view_module, view_cls, full_view_name, request, method, action, handler_method, handler
+
+
+def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: Any) -> _DispatchPlan:
+    """Prepare everything ``traced_view_dispatch`` needs before the app runs.
+
+    Introspection of a Django view is not guaranteed to be safe: views may use
+    properties, descriptors, or dynamic ``__getattribute__``. Building the plan
+    in one function means a single guard covers the whole phase, instead of
+    wrapping each lookup and risking a half-applied plan that blocks dispatch.
+    """
+    view_module, view_cls, full_view_name, _, method, action, handler_method, handler = _resolve_dispatch_target(
+        instance, args, kwargs
+    )
     dispatch_cls = attempt(
         _resolve_dispatch_owner, wrapped, full_view_name, default=full_view_name, _label="dispatch_cls"
     )
-    action = attempt(getattr, instance, "action", default=None, _label="view.action")
 
     dispatch_span_name = f"{dispatch_cls}.dispatch"
     dispatch_attrs = {
@@ -183,9 +304,7 @@ def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: An
         "resource.name": dispatch_span_name,
     }
 
-    handler_method = action if action and hasattr(instance, action) else method
-    handler = attempt(getattr, instance, handler_method, default=None, _label="view.handler")
-    if not (handler and callable(handler) and not getattr(handler, "_tp_traced", False)):
+    if handler is None or handler_method is None:
         return _DispatchPlan(span_name=dispatch_span_name, attrs=dispatch_attrs, action=action, handler=None)
 
     snake_cls = attempt(_to_snake_case, view_cls, default=view_cls, _label="view.snake")
@@ -215,101 +334,55 @@ def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: An
     )
 
 
-def traced_view_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
-    if _in_view_dispatch.get():
-        return wrapped(*args, **kwargs)
+def _invoke_with_traced_handler(instance: Any, wrapped: Callable, args: Any, kwargs: Any, plan: _DispatchPlan) -> Any:
+    handler = plan.handler
+    handler_span_name = plan.handler_span_name
+    handler_attrs = plan.handler_attrs
+    handler_method = plan.handler_method
+    method = plan.method
+    if handler is None or handler_method is None or handler_span_name is None:
+        res = wrapped(*args, **kwargs)
+        _bind_response_parent(res)
+        return res
 
-    token = _in_view_dispatch.set(True)
+    def _traced_handler(*h_args, **h_kwargs):
+        with traced_span(
+            handler_span_name,
+            kind=SpanKind.INTERNAL,
+            attributes=handler_attrs,
+            tracer_name="tp_trace.django",
+        ):
+            h_res = handler(*h_args, **h_kwargs)
+            _bind_response_parent(h_res)
+            return h_res
+
+    setattr(_traced_handler, "_tp_traced", True)
+    orig_action_handler = attempt(getattr, instance, handler_method, default=None, _label="orig_action_handler")
+    orig_method_handler = (
+        attempt(getattr, instance, method, default=None, _label="orig_method_handler")
+        if method and method != handler_method
+        else None
+    )
+    inst_dict = getattr(instance, "__dict__", None)
+    had_action_in_dict = inst_dict is not None and handler_method in inst_dict
+    had_method_in_dict = inst_dict is not None and method is not None and method in inst_dict
+
+    attempt(setattr, instance, handler_method, _traced_handler, _label="bind_handler")
+    if orig_method_handler is not None and method is not None:
+        attempt(setattr, instance, method, _traced_handler, _label="bind_method")
     try:
-        # Planning is a single guarded phase: a failure anywhere in it falls back to
-        # a plain dispatch rather than partially instrumenting the view.
-        plan = attempt(_build_dispatch_plan, instance, wrapped, args, kwargs, default=UNTRACED, _label="dispatch_plan")
-        if plan is UNTRACED:
-            return wrapped(*args, **kwargs)
-
-        view_cls_name = plan.attrs.get("django.view.class") or "View"
-        exact_view = f"{view_cls_name}.{plan.handler_method}" if plan.handler_method else view_cls_name
-        view_token = set_request_view(exact_view)
-        route_token = None
-        try:
-            with traced_span(
-                plan.span_name, kind=SpanKind.INTERNAL, attributes=plan.attrs, tracer_name="tp_trace.django"
-            ) as dispatch_span:
-                _apply_tags(dispatch_span)
-                if plan.action:
-                    safe_set_attribute(dispatch_span, "django.view.action", str(plan.action))
-
-                request = args[0] if args else kwargs.get("request")
-                if request:
-                    norm_route = attempt(
-                        _normalize_route,
-                        request,
-                        getattr(request, "path", "/"),
-                        default="__unmatched__",
-                        _label="normalize_route",
-                    )
-                    if norm_route and norm_route != "__unmatched__":
-                        req_method = attempt(_request_method, request, default="GET", _label="request.method")
-                        route_token = set_request_route(norm_route, req_method)
-                        safe_set_attribute(dispatch_span, "http.route", norm_route)
-
-                handler = plan.handler
-                if handler is None:
-                    res = wrapped(*args, **kwargs)
-                    attempt(_bind_response_parent, res, _label="bind_response_parent")
-                    return res
-
-                handler_span_name = plan.handler_span_name
-                handler_attrs = plan.handler_attrs
-                handler_method = plan.handler_method
-                method = plan.method
-
-                def _traced_handler(*h_args, **h_kwargs):
-                    with traced_span(
-                        handler_span_name,
-                        kind=SpanKind.INTERNAL,
-                        attributes=handler_attrs,
-                        tracer_name="tp_trace.django",
-                    ):
-                        h_res = handler(*h_args, **h_kwargs)
-                        attempt(_bind_response_parent, h_res, _label="bind_response_parent")
-                        return h_res
-
-                setattr(_traced_handler, "_tp_traced", True)
-                orig_action_handler = attempt(
-                    getattr, instance, handler_method, default=None, _label="orig_action_handler"
-                )
-                orig_method_handler = (
-                    attempt(getattr, instance, method, default=None, _label="orig_method_handler")
-                    if method != handler_method
-                    else None
-                )
-                inst_dict = getattr(instance, "__dict__", None)
-                had_action_in_dict = inst_dict is not None and handler_method in inst_dict
-                had_method_in_dict = inst_dict is not None and method in inst_dict
-
-                attempt(setattr, instance, handler_method, _traced_handler, _label="bind_handler")
-                if orig_method_handler is not None:
-                    attempt(setattr, instance, method, _traced_handler, _label="bind_method")
-                try:
-                    res = wrapped(*args, **kwargs)
-                    attempt(_bind_response_parent, res, _label="bind_response_parent")
-                    return res
-                finally:
-                    if had_action_in_dict:
-                        if orig_action_handler is not None:
-                            attempt(setattr, instance, handler_method, orig_action_handler, _label="restore_handler")
-                    else:
-                        attempt(delattr, instance, handler_method, _label="del_handler")
-
-                    if orig_method_handler is not None:
-                        if had_method_in_dict:
-                            attempt(setattr, instance, method, orig_method_handler, _label="restore_method")
-                        else:
-                            attempt(delattr, instance, method, _label="del_method")
-        finally:
-            if route_token is not None:
-                reset_request_route(route_token)
-            reset_request_view(view_token)
+        res = wrapped(*args, **kwargs)
+        _bind_response_parent(res)
+        return res
     finally:
-        _in_view_dispatch.reset(token)
+        if had_action_in_dict:
+            if orig_action_handler is not None:
+                attempt(setattr, instance, handler_method, orig_action_handler, _label="restore_handler")
+        else:
+            attempt(delattr, instance, handler_method, _label="del_handler")
+
+        if orig_method_handler is not None and method is not None:
+            if had_method_in_dict:
+                attempt(setattr, instance, method, orig_method_handler, _label="restore_method")
+            else:
+                attempt(delattr, instance, method, _label="del_method")
