@@ -941,17 +941,17 @@ def test_unmatched_route_does_not_poison_child_spans():
     )
 
 
-def test_route_enriching_span_processor_on_end_normalizes_readable_span():
-    """Verify RouteEnrichingSpanProcessor.on_end mutates ReadableSpan._attributes directly."""
+def test_route_enriching_span_processor_skips_request_thread_normalization_by_default():
+    """Verify RouteEnrichingSpanProcessor.on_end skips normalization by default, deferring to SafeSpanExporter, while normalize_on_end=True remains supported."""
+    from tp_trace.exporter import AllSpansSimpleSpanProcessor, SafeSpanExporter
     from tp_trace.route_context import RouteEnrichingSpanProcessor
     from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     processor = RouteEnrichingSpanProcessor()
     provider.add_span_processor(processor)
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    provider.add_span_processor(AllSpansSimpleSpanProcessor(SafeSpanExporter(exporter)))
 
     tracer = provider.get_tracer("test")
     with tracer.start_as_current_span("unnormalized_span") as span:
@@ -963,6 +963,23 @@ def test_route_enriching_span_processor_on_end_normalizes_readable_span():
     finished = spans[0]
     assert finished.attributes.get("normalized.service") == "postgres"
     assert finished.attributes.get("normalized.operation") == "db.query"
+
+    # Without SafeSpanExporter, default RouteEnrichingSpanProcessor does not normalize on request thread
+    raw_provider = TracerProvider()
+    raw_provider.add_span_processor(RouteEnrichingSpanProcessor())
+    raw_tracer = raw_provider.get_tracer("test_raw")
+    with raw_tracer.start_as_current_span("raw_span") as raw_span:
+        raw_span.set_attribute("db.system", "postgresql")
+    assert "normalized.service" not in raw_span.attributes
+
+    # Custom span_processor mode enables normalize_on_end=True
+    opt_provider = TracerProvider()
+    opt_provider.add_span_processor(RouteEnrichingSpanProcessor(normalize_on_end=True))
+    opt_tracer = opt_provider.get_tracer("test_opt")
+    with opt_tracer.start_as_current_span("opt_span") as opt_span:
+        opt_span.set_attribute("db.system", "postgresql")
+    assert opt_span.attributes.get("normalized.service") == "postgres"
+    assert opt_span.attributes.get("normalized.operation") == "db.query"
 
 
 def test_institute_subdomain_propagated_to_child_spans():

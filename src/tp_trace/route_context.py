@@ -148,8 +148,9 @@ class RouteEnrichingSpanProcessor(SpanProcessor):
     processor ends the span.
     """
 
-    def __init__(self, static_attributes: Optional[dict] = None) -> None:
+    def __init__(self, static_attributes: Optional[dict] = None, normalize_on_end: bool = False) -> None:
         self.static_attributes = dict(static_attributes or {})
+        self._normalize_on_end = bool(normalize_on_end)
 
     def on_start(self, span: Span, parent_context: Optional[Context] = None) -> None:
         try:
@@ -210,6 +211,8 @@ class RouteEnrichingSpanProcessor(SpanProcessor):
             pass
 
     def on_end(self, span: ReadableSpan) -> None:
+        if not self._normalize_on_end:
+            return
         try:
             from tp_trace.normalize import normalize_span_attributes
 

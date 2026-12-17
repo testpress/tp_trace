@@ -1081,13 +1081,16 @@ def test_traced_span_status_failures_preserve_application(monkeypatch, failure, 
 
 
 def test_sampling_decision_protected_against_attribute_eviction():
-    """Ensure tp_trace.sampled is preserved on ended spans even when high attribute volume causes BoundedAttributes eviction."""
+    """Ensure tp_trace.sampled is preserved on exported spans even when high attribute volume causes BoundedAttributes eviction."""
     from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from tp_trace.exporter import AllSpansBatchSpanProcessor, SafeSpanExporter
     from tp_trace.route_context import RouteEnrichingSpanProcessor
 
+    exporter = InMemorySpanExporter()
     provider = TracerProvider()
-    processor = RouteEnrichingSpanProcessor()
-    provider.add_span_processor(processor)
+    provider.add_span_processor(RouteEnrichingSpanProcessor())
+    provider.add_span_processor(AllSpansBatchSpanProcessor(SafeSpanExporter(exporter)))
 
     tracer = provider.get_tracer("test_eviction")
     with tracer.start_as_current_span("heavy_span") as span:
@@ -1095,14 +1098,21 @@ def test_sampling_decision_protected_against_attribute_eviction():
         for i in range(250):
             span.set_attribute(f"attr_{i}", f"val_{i}")
 
-    assert "tp_trace.sampled" in span.attributes
-    assert span.attributes["tp_trace.sampled"] is True
+    assert provider.force_flush()
+    exported = exporter.get_finished_spans()
+    assert len(exported) == 1
+    assert "tp_trace.sampled" in exported[0].attributes
+    assert exported[0].attributes["tp_trace.sampled"] is True
+    provider.shutdown()
 
 
 def test_preserve_sampled_attribute_unsampled():
-    """Ensure tp_trace.sampled is preserved as False when trace is not sampled."""
+    """Ensure tp_trace.sampled is preserved as False on export when trace is not sampled."""
     from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
     from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
+    from opentelemetry.trace import SpanKind
+    from tp_trace.exporter import AllSpansBatchSpanProcessor, SafeSpanExporter
     from tp_trace.normalize import preserve_sampled_attribute
     from tp_trace.route_context import RouteEnrichingSpanProcessor
 
@@ -1113,16 +1123,21 @@ def test_preserve_sampled_attribute_unsampled():
         def get_description(self):
             return "RecordOnlySampler"
 
+    exporter = InMemorySpanExporter()
     provider = TracerProvider(sampler=RecordOnlySampler())
-    processor = RouteEnrichingSpanProcessor()
-    provider.add_span_processor(processor)
+    provider.add_span_processor(RouteEnrichingSpanProcessor())
+    provider.add_span_processor(AllSpansBatchSpanProcessor(SafeSpanExporter(exporter)))
 
     tracer = provider.get_tracer("test_unsampled")
-    with tracer.start_as_current_span("unsampled_span") as span:
+    with tracer.start_as_current_span("unsampled_span", kind=SpanKind.SERVER):
         pass
 
-    assert "tp_trace.sampled" in span.attributes
-    assert span.attributes["tp_trace.sampled"] is False
+    assert provider.force_flush()
+    exported = exporter.get_finished_spans()
+    assert len(exported) == 1
+    assert "tp_trace.sampled" in exported[0].attributes
+    assert exported[0].attributes["tp_trace.sampled"] is False
+    provider.shutdown()
 
     # Also test the shared helper directly on an unsampled mock span
     class MockFlags:

@@ -399,3 +399,52 @@ def test_request_breakdown_emits_dropped_metrics_for_caps():
         provider.shutdown()
         recorder.shutdown()
         set_metrics_recorder(None)
+
+
+def test_breakdown_classifies_dependencies_without_request_thread_normalization():
+    """RequestBreakdownSpanProcessor classifies raw CLIENT spans when RouteEnrichingSpanProcessor skips on_end."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.trace import SpanKind
+    from tp_trace.route_context import RouteEnrichingSpanProcessor
+
+    reader = InMemoryMetricReader()
+    cfg = SDKConfig(project_name="raw-deps", cluster_name="dev")
+    recorder = create_red_metrics_recorder(config=cfg, metric_readers=[reader])
+    set_metrics_recorder(recorder)
+
+    provider = TracerProvider()
+    provider.add_span_processor(RouteEnrichingSpanProcessor(static_attributes={"project_name": "raw-deps", "cluster_name": "dev"}))
+    provider.add_span_processor(RequestBreakdownSpanProcessor())
+    tracer = provider.get_tracer("test.raw_deps")
+
+    try:
+        with tracer.start_as_current_span(
+            "GET /items/",
+            kind=SpanKind.SERVER,
+            attributes={"normalized.service": "django", "normalized.operation": "GET /items/"},
+        ):
+            with tracer.start_as_current_span("pg", kind=SpanKind.CLIENT, attributes={"db.system": "postgresql", "db.instance": "default"}):
+                pass
+            with tracer.start_as_current_span("pg2", kind=SpanKind.CLIENT, attributes={"db.system.name": "postgresql", "db.instance": "read1"}):
+                pass
+            with tracer.start_as_current_span("redis", kind=SpanKind.CLIENT, attributes={"db.system": "redis"}):
+                pass
+            with tracer.start_as_current_span("s3", kind=SpanKind.CLIENT, attributes={"rpc.system": "aws-api"}):
+                pass
+            with tracer.start_as_current_span("http", kind=SpanKind.CLIENT, attributes={"peer.service": "api.example.com"}):
+                pass
+
+        metrics_data = reader.get_metrics_data()
+        deps = {
+            dp.attributes["dependency"]
+            for rm in metrics_data.resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+            if m.name == "apm_request_time_breakdown_milliseconds_total"
+            for dp in m.data.data_points
+        }
+        assert deps == {"django", "postgres / default", "postgres / read1", "redis", "aws-s3", "api.example.com"}
+    finally:
+        provider.shutdown()
+        recorder.shutdown()
+        set_metrics_recorder(None)

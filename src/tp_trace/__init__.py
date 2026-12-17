@@ -189,7 +189,9 @@ def init(
             static_span_attrs.update(config.tags)
 
         try:
-            provider.add_span_processor(RouteEnrichingSpanProcessor(static_attributes=static_span_attrs))
+            provider.add_span_processor(
+                RouteEnrichingSpanProcessor(static_attributes=static_span_attrs, normalize_on_end=span_processor is not None)
+            )
         except Exception as exc:
             logger.debug("tp_trace: Failed to register RouteEnrichingSpanProcessor: %s", exc)
 

@@ -1339,3 +1339,84 @@ def test_sampled_internal_span_is_exported(export_batch):
     assert set(exported_names) == {"GET /api/items/", "django.middleware.auth", "redis.get"}
     internal_exported = next(s for s in exported if s.name == "django.middleware.auth")
     assert internal_exported.context.trace_flags.sampled is True
+
+
+def test_batch_export_normalizes_once_off_request_thread(monkeypatch):
+    """Spans are normalized once on the batch export path (including shutdown flush), not on the request thread."""
+    import threading
+    from opentelemetry.trace import SpanKind
+    from tp_trace import exporter as exporter_mod
+    from tp_trace.normalize import normalize_span_attributes
+
+    calls = []
+    req_thread_id = threading.get_ident()
+
+    def spy_normalize(span):
+        calls.append((span.name, threading.get_ident()))
+        return normalize_span_attributes(span)
+
+    monkeypatch.setattr(exporter_mod, "normalize_span_attributes", spy_normalize)
+
+    exporter = InMemorySpanExporter()
+    provider = tp_trace.init(
+        project_name="norm-once-app",
+        exporter=exporter,
+        export_batch=True,
+        auto_patch=False,
+        metrics_enabled=False,
+        bsp_schedule_delay_ms=60000,
+    )
+    tracer = provider.get_tracer("norm.once")
+    with tracer.start_as_current_span("unnormalized_db", kind=SpanKind.CLIENT) as sp:
+        sp.set_attribute("db.system", "postgresql")
+        sp.set_attribute("db.statement", "SELECT 1")
+
+    # Request thread must not have normalized the span on end
+    assert calls == []
+
+    # Final shutdown flush normalizes once on the background/export path
+    provider.shutdown()
+    assert len(calls) == 1
+    assert calls[0][0] == "unnormalized_db"
+    assert calls[0][1] != req_thread_id
+
+    finished = exporter.get_finished_spans()
+    assert len(finished) == 1
+    assert finished[0].attributes["normalized.service"] == "postgres"
+    assert finished[0].attributes["normalized.operation"] == "db.query"
+    assert finished[0].attributes["tp_trace.sampled"] is True
+
+
+@pytest.mark.parametrize("mode", ["batch", "simple", "custom_processor"])
+def test_all_supported_export_paths_normalize_spans(mode):
+    """Batch, simple, and custom span_processor export paths all normalize spans."""
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.trace import SpanKind
+
+    exporter = InMemorySpanExporter()
+    kwargs = {
+        "project_name": "export-paths",
+        "auto_patch": False,
+        "metrics_enabled": False,
+    }
+    if mode == "batch":
+        kwargs["exporter"] = exporter
+        kwargs["export_batch"] = True
+    elif mode == "simple":
+        kwargs["exporter"] = exporter
+        kwargs["export_batch"] = False
+    else:
+        kwargs["span_processor"] = SimpleSpanProcessor(exporter)
+
+    provider = tp_trace.init(**kwargs)
+    tracer = provider.get_tracer("export.paths")
+    with tracer.start_as_current_span("db_call", kind=SpanKind.CLIENT) as sp:
+        sp.set_attribute("db.system", "postgresql")
+        sp.set_attribute("db.statement", "SELECT 42")
+
+    provider.shutdown()
+    finished = exporter.get_finished_spans()
+    assert len(finished) == 1
+    assert finished[0].attributes["normalized.service"] == "postgres"
+    assert finished[0].attributes["normalized.operation"] == "db.query"
+    assert finished[0].attributes["tp_trace.sampled"] is True

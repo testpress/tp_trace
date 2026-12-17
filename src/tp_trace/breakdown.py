@@ -334,6 +334,7 @@ def _normalize_dependency_service(attrs: Dict[str, Any]) -> str:
         attrs.get("normalized.service")
         or attrs.get("peer.service")
         or attrs.get("db.system")
+        or attrs.get("db.system.name")
         or attrs.get("rpc.system")
         or attrs.get("component")
         or ""
