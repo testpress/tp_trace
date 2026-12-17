@@ -411,7 +411,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Dynamically detected services from telemetry. Click any service name to open its dedicated dashboard. Database display names end in db; drill-downs retain the original database identity. PgBouncer is the subset of PostgreSQL queries routed through the pool and remains included in database totals. Its row excludes connection-establishment spans and does not measure pool occupancy or waiting clients.",
+      "description": "Dynamically detected services from telemetry. Click any service name to open its dedicated dashboard. Database display names end in db; drill-downs retain the original database identity. PgBouncer is the subset of PostgreSQL queries routed through the pool and remains included in database totals. Its row excludes connection-establishment spans and does not measure pool occupancy or waiting clients. Historical baselines (7d) compare the selected window against the same day-of-week and time window 7 days ago via 1m recording rules; services with insufficient (<7d) history or zero baseline show Unavailable.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -755,6 +755,304 @@
                 "value": true
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Throughput (7d)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Throughput Δ"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Throughput Δ (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error Rate (7d)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error Rate Δ (pp)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P95 Latency (7d)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P95 Latency Δ"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P95 Latency Δ (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#10b981",
+                      "value": null
+                    },
+                    {
+                      "color": "#f59e0b",
+                      "value": 25
+                    },
+                    {
+                      "color": "#ef4444",
+                      "value": 50
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "noValue",
+                "value": "Unavailable"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "Unavailable"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
           }
         ]
       },
@@ -803,7 +1101,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "(sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\",error=\"true\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\",error=\"true\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")) or vector(0)",
+          "expr": "(sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\",error=\"true\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\",error=\"true\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")) or (0 * sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")))",
           "format": "table",
           "instant": true,
           "legendFormat": "Errors/s",
@@ -835,6 +1133,45 @@
           "legendFormat": "Total Calls",
           "range": false,
           "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "(sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range] offset 7d) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range] offset 7d) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\"))) or (0 / 0 * sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")))",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Throughput (7d)",
+          "range": false,
+          "refId": "E"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "(sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\",error=\"true\"}[$__range] offset 7d) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\",error=\"true\"}[$__range] offset 7d) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")) or (0 * sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range] offset 7d) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range] offset 7d) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")))) or (0 / 0 * sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")))",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Errors/s (7d)",
+          "range": false,
+          "refId": "F"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "((sum by (ServiceKey) (label_join(histogram_quantile(0.95, sum by (normalized_service, db_instance, le) (sum_over_time(apm:duration_milliseconds_bucket:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range] offset 7d))), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\")) or label_replace(histogram_quantile(0.95, sum by (le) (sum_over_time(apm:duration_milliseconds_bucket:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range] offset 7d))), \"ServiceKey\", \"PgBouncer\", \"\", \"\")) >= 0) or (0 / 0 * sum by (ServiceKey) (label_join(sum by (normalized_service, db_instance) ((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service!~\"^$|pgbouncer\",span_kind!~\"SPAN_KIND_INTERNAL|SPAN_KIND_PRODUCER\"}[$__range]) / $__range_s)), \"ServiceKey\", \"-\", \"normalized_service\", \"db_instance\") or label_replace(sum((sum_over_time(apm:calls:increase1m{cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,instance!=\"\",project_name=~\"${project:regex}\",normalized_service=\"postgres\",db_connection_pool=\"pgbouncer\"}[$__range]) / $__range_s)), \"ServiceKey\", \"PgBouncer\", \"\", \"\")))",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "P95 Latency (7d)",
+          "range": false,
+          "refId": "G"
         }
       ],
       "title": "Installed Services",
@@ -883,6 +1220,114 @@
           }
         },
         {
+          "id": "calculateField",
+          "options": {
+            "alias": "BaselineErrorRatio",
+            "binary": {
+              "left": "Value #F",
+              "operator": "/",
+              "right": "Value #E"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Error Rate (7d)",
+            "binary": {
+              "left": "BaselineErrorRatio",
+              "operator": "*",
+              "right": "100"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Error Rate Δ (pp)",
+            "binary": {
+              "left": "Error Rate",
+              "operator": "-",
+              "right": "Error Rate (7d)"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Throughput Δ",
+            "binary": {
+              "left": "Value #A",
+              "operator": "-",
+              "right": "Value #E"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "ThroughputRatioDiff",
+            "binary": {
+              "left": "Throughput Δ",
+              "operator": "/",
+              "right": "Value #E"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Throughput Δ (%)",
+            "binary": {
+              "left": "ThroughputRatioDiff",
+              "operator": "*",
+              "right": "100"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "P95 Latency Δ",
+            "binary": {
+              "left": "Value #C",
+              "operator": "-",
+              "right": "Value #G"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "LatencyRatioDiff",
+            "binary": {
+              "left": "P95 Latency Δ",
+              "operator": "/",
+              "right": "Value #G"
+            },
+            "mode": "binary"
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "P95 Latency Δ (%)",
+            "binary": {
+              "left": "LatencyRatioDiff",
+              "operator": "*",
+              "right": "100"
+            },
+            "mode": "binary"
+          }
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
@@ -890,22 +1335,39 @@
               "Time 2": true,
               "Time 3": true,
               "Time 4": true,
+              "Time 5": true,
+              "Time 6": true,
+              "Time 7": true,
               "Value #B": true,
-              "ErrorRatio": true
+              "Value #F": true,
+              "ErrorRatio": true,
+              "BaselineErrorRatio": true,
+              "ThroughputRatioDiff": true,
+              "LatencyRatioDiff": true
             },
             "indexByName": {
               "ServiceKey": 0,
               "Value #D": 1,
               "Value #A": 2,
-              "Error Rate": 3,
-              "Value #C": 4,
-              "Status": 5
+              "Value #E": 3,
+              "Throughput Δ": 4,
+              "Throughput Δ (%)": 5,
+              "Error Rate": 6,
+              "Error Rate (7d)": 7,
+              "Error Rate Δ (pp)": 8,
+              "Value #C": 9,
+              "Value #G": 10,
+              "P95 Latency Δ": 11,
+              "P95 Latency Δ (%)": 12,
+              "Status": 13
             },
             "renameByName": {
               "ServiceKey": "Service",
               "Value #A": "Throughput (Ops/s)",
               "Value #C": "P95 Latency",
-              "Value #D": "Total Calls"
+              "Value #D": "Total Calls",
+              "Value #E": "Throughput (7d)",
+              "Value #G": "P95 Latency (7d)"
             }
           }
         },

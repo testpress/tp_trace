@@ -493,7 +493,37 @@
           },
           "unit": "percent"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error Rate (7d Baseline)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#94a3b8",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -530,6 +560,18 @@
           "legendFormat": "Error Rate %",
           "range": true,
           "refId": "A",
+          "exemplar": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "((100 * (((sum((rate(apm_calls_total{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",error=\"true\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d) or rate(apm_calls_total{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",error=\"true\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d))) or (0 * (sum((rate(apm_calls_total{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d) or rate(apm_calls_total{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d)))))) / (sum((rate(apm_calls_total{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d) or rate(apm_calls_total{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d))) > 0)))",
+          "legendFormat": "Error Rate (7d Baseline)",
+          "range": true,
+          "refId": "B",
           "exemplar": false
         }
       ],
@@ -623,6 +665,35 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hits (7d Baseline)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#94a3b8",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -673,6 +744,18 @@
           "legendFormat": "Errors",
           "range": true,
           "refId": "B",
+          "exemplar": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "(sum((rate(apm_calls_total{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d) or rate(apm_calls_total{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d))))",
+          "legendFormat": "Hits (7d Baseline)",
+          "range": true,
+          "refId": "C",
           "exemplar": false
         }
       ],
@@ -781,6 +864,35 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "P95 Latency (7d Baseline)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#94a3b8",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    6,
+                    4
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -844,6 +956,18 @@
           "legendFormat": "P99 Latency",
           "range": true,
           "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "exemplar": false,
+          "expr": "(histogram_quantile(0.95, sum by (le) ((sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service!=\"celery\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d) or sum_over_time(apm:duration_milliseconds_bucket:increase1m{normalized_service=\"celery\",span_kind=\"SPAN_KIND_PRODUCER\",cluster_name=~\"${cluster:regex}\",instance=~`${server:regex}`,db_instance=~\"${db_instance:regex}|^$\",instance!=\"\",normalized_service=~\"${service:regex}\",project_name=~\"${project:regex}\",span_kind!~\"SPAN_KIND_INTERNAL\"}[$__rate_interval] offset 7d))))) >= 0",
+          "legendFormat": "P95 Latency (7d Baseline)",
+          "range": true,
+          "refId": "D"
         }
       ],
       "title": "Latency Percentiles (P50 / P95 / P99)",
