@@ -662,7 +662,7 @@ def test_catalog_keeps_zero_error_rows_for_collector_only_services(tmp_path):
     evaluate(
         tmp_path, expression(FILES[0], 5, "B"),
         [{"series": "apm_calls_total{" + labels + "}", "values": "0+2.5x121"}],
-        [{"labels": "{}", "value": 0}],
+        [{"labels": '{ServiceKey="postgres-defaultdb"}', "value": 0}],
         interval="15s",
     )
 
