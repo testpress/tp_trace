@@ -128,6 +128,25 @@ def set_request_tag(key: str, value: Any) -> Optional[contextvars.Token]:
         return None
 
 
+def ensure_request_tags(updates: dict) -> None:
+    """Set dynamic tags on the in-flight request only when missing or changed."""
+    try:
+        val = current_tags.get()
+        if val is not None:
+            for k, v in updates.items():
+                if val.get(k) != v:
+                    break
+            else:
+                return
+            existing = dict(val)
+        else:
+            existing = {}
+        existing.update(updates)
+        current_tags.set(existing)
+    except Exception:
+        pass
+
+
 def reset_request_tags(token: Optional[contextvars.Token] = None) -> None:
     """Reset dynamic request tags."""
     try:
@@ -159,9 +178,11 @@ class RouteEnrichingSpanProcessor(SpanProcessor):
                     span.set_attribute(k, v)
 
             # Propagate in-flight dynamic tags (e.g. institute, institute.subdomain) to all child spans
-            for k, v in get_current_tags().items():
-                if v is not None:
-                    span.set_attribute(k, v)
+            tags = current_tags.get()
+            if tags:
+                for k, v in tags.items():
+                    if v is not None:
+                        span.set_attribute(k, v)
 
             # Check for owned Celery span creation
             try:

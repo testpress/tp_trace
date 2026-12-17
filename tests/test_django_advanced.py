@@ -1278,3 +1278,157 @@ def test_unified_view_formatting_fbv_and_cbv():
     viewset_match = DummyMatch(func=viewset_as_view)
     assert _format_view_from_match(viewset_match, "POST") == f"{DRFViewSet.__module__}.DRFViewSet.create"
     assert _format_view_from_match(viewset_match, "GET") == f"{DRFViewSet.__module__}.DRFViewSet.list"
+
+
+def test_route_and_view_resolved_once_per_request_and_reuses_resolver_match(monkeypatch):
+    """Verify route/view resolution runs once per request state and reuses request.resolver_match."""
+    import django.urls
+    from django.core.handlers.wsgi import WSGIHandler
+
+    exporter = InMemorySpanExporter()
+    tp_trace.init(project_name="single-resolve-test", exporter=exporter, export_batch=False)
+
+    resolve_calls = []
+    orig_resolve = django.urls.resolve
+
+    def counting_resolve(path, urlconf=None):
+        resolve_calls.append((path, urlconf))
+        return orig_resolve(path, urlconf=urlconf)
+
+    monkeypatch.setattr(django.urls, "resolve", counting_resolve)
+
+    handler = WSGIHandler()
+    handler.load_middleware()
+    req = RequestFactory().get("/api/products/42/")
+    resp = handler.get_response(req)
+    assert resp.status_code == 200
+    # Before resolver_match is set, pre-resolution resolves once; once Django sets resolver_match, resolve() is not called again
+    assert len(resolve_calls) <= 1, f"Expected at most 1 django.urls.resolve call, got {resolve_calls}"
+
+    # When resolver_match is already attached on request before hooks run, resolve() is never called
+    resolve_calls.clear()
+    req2 = RequestFactory().get("/api/products/99/")
+    req2.resolver_match = orig_resolve("/api/products/99/", urlconf=__name__)
+    resp2 = handler.get_response(req2)
+    assert resp2.status_code == 200
+    assert resolve_calls == []
+
+    # Invalidates cache cleanly if request.urlconf changes mid-request
+    from tp_trace.integrations.django.request import _resolve_request_route_and_view
+
+    req3 = RequestFactory().get("/api/products/7/")
+    r1 = _resolve_request_route_and_view(req3, "/api/products/7/", "GET")
+    r2 = _resolve_request_route_and_view(req3, "/api/products/7/", "GET")
+    assert r1 == r2
+    count_before = len(resolve_calls)
+    req3.urlconf = __name__
+    r3 = _resolve_request_route_and_view(req3, "/api/products/7/", "GET")
+    assert r3 == r1
+    assert len(resolve_calls) == count_before + 1
+
+
+def test_redundant_route_view_and_tag_writes_are_skipped(monkeypatch):
+    """Verify ensure_request_tags and view/route helpers skip redundant contextvar updates."""
+    from django.urls import resolve
+    from tp_trace import route_context
+    from tp_trace.integrations.django.view import _bind_dispatch_route, _bind_get_response_context
+
+    t_tags = route_context.current_tags.set({"institute.subdomain": "hari", "institute": "hari"})
+    t_route = route_context.set_request_route("/api/products/<int:id>/", "GET")
+    t_view = route_context.set_request_view(f"{product_view.__module__}.product_view")
+    try:
+        orig_tags_obj = route_context.current_tags.get()
+        route_context.ensure_request_tags({"institute.subdomain": "hari", "institute": "hari"})
+        assert route_context.current_tags.get() is orig_tags_obj
+
+        set_route_calls = []
+        set_view_calls = []
+        monkeypatch.setattr(
+            "tp_trace.integrations.django.view.set_request_route",
+            lambda r, m=None: set_route_calls.append((r, m)),
+        )
+        monkeypatch.setattr(
+            "tp_trace.integrations.django.view.set_request_view",
+            lambda v: set_view_calls.append(v),
+        )
+        req = RequestFactory().get("/api/products/42/")
+        req.resolver_match = resolve("/api/products/42/", urlconf=__name__)
+
+        method, r_tok, v_tok = _bind_get_response_context(req, "/api/products/42/")
+        assert method == "GET"
+        assert r_tok is None
+        assert v_tok is None
+        assert set_route_calls == []
+        assert set_view_calls == []
+
+        norm_route, disp_tok = _bind_dispatch_route(req)
+        assert norm_route == "/api/products/<int:id>/"
+        assert disp_tok is None
+        assert set_route_calls == []
+    finally:
+        route_context.reset_request_view(t_view)
+        route_context.reset_request_route(t_route)
+        route_context.current_tags.reset(t_tags)
+
+
+def test_route_and_tenant_context_reach_middleware_and_upstream_spans():
+    """Verify route and tenant tags reach dependency spans in middleware and upstream OTel spans."""
+    from django.utils.deprecation import MiddlewareMixin
+    from opentelemetry import trace as otel_trace
+    from opentelemetry.instrumentation.django.middleware.otel_middleware import _DjangoMiddleware
+    from tp_trace.integrations.django.middleware import _make_hook_wrapper
+    from tp_trace.integrations.django.view import traced_get_response
+
+    exporter = InMemorySpanExporter()
+    tp_trace.init(project_name="mw-upstream-test", exporter=exporter, export_batch=False)
+    upstream_tracer = otel_trace.get_tracer("upstream.thirdparty")
+
+    class TenantMiddleware(MiddlewareMixin):
+        def process_request(self, request):
+            class _Inst:
+                subdomain = "hari"
+
+            with upstream_tracer.start_as_current_span("dep.in.tenant.mw"):
+                pass
+            request.institute = _Inst()
+            return None
+
+    class DownstreamMiddleware(MiddlewareMixin):
+        def process_request(self, request):
+            with upstream_tracer.start_as_current_span("dep.in.downstream.mw"):
+                pass
+            return None
+
+    tenant_mw = TenantMiddleware(lambda r: HttpResponse("unused"))
+    downstream_mw = DownstreamMiddleware(lambda r: HttpResponse("unused"))
+    wrap_tenant_pr = _make_hook_wrapper(None, "test.TenantMiddleware", "TenantMiddleware", "process_request")
+    wrap_down_pr = _make_hook_wrapper(None, "test.DownstreamMiddleware", "DownstreamMiddleware", "process_request")
+
+    def view_inner(request):
+        with upstream_tracer.start_as_current_span("upstream.in.view"):
+            pass
+        return HttpResponse("ok")
+
+    def app_handler(request):
+        wrap_tenant_pr(tenant_mw.process_request, tenant_mw, (request,), {})
+        wrap_down_pr(downstream_mw.process_request, downstream_mw, (request,), {})
+        return traced_get_response(view_inner, None, (request,), {})
+
+    otel_mw = _DjangoMiddleware(app_handler)
+    req = RequestFactory().get("/api/products/12/")
+    resp = otel_mw(req)
+    assert resp.status_code == 200
+
+    spans = exporter.get_finished_spans()
+    dep_tenant = next(s for s in spans if s.name == "dep.in.tenant.mw")
+    dep_down = next(s for s in spans if s.name == "dep.in.downstream.mw")
+    view_upstream = next(s for s in spans if s.name == "upstream.in.view")
+
+    # Pre-resolved route reaches dependency spans created in middleware even before tenant was attached
+    assert dep_tenant.attributes.get("django.route") == "/api/products/<int:id>/"
+
+    # After tenant middleware sets request.institute, downstream middleware and view upstream spans get both route & tenant
+    for sp in (dep_down, view_upstream):
+        assert sp.attributes.get("django.route") == "/api/products/<int:id>/"
+        assert sp.attributes.get("institute.subdomain") == "hari"
+        assert sp.attributes.get("institute") == "hari"

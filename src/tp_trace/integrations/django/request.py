@@ -13,13 +13,13 @@ from opentelemetry.trace import StatusCode
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
 from tp_trace.safety import attempt, safe_enrich, safe_set_attribute, safe_set_status
 from tp_trace.route_context import (
+    current_tags,
+    ensure_request_tags,
     get_current_route,
-    get_current_tags,
     reset_request_route,
     reset_request_tags,
     reset_request_view,
     set_request_route,
-    set_request_tag,
     set_request_view,
 )
 from tp_trace.sanitize import sanitize_url
@@ -73,10 +73,12 @@ def _apply_request_callback(span: Any, request: Any = None, response: Any = None
         inst = getattr(request, "institute", None)
         if inst and hasattr(inst, "subdomain") and inst.subdomain:
             sub = str(inst.subdomain)
-            safe_set_attribute(span, "institute.subdomain", sub)
-            safe_set_attribute(span, "institute", sub)
-            set_request_tag("institute.subdomain", sub)
-            set_request_tag("institute", sub)
+            existing_attrs = getattr(span, "attributes", None)
+            if not (existing_attrs and existing_attrs.get("institute.subdomain") == sub):
+                safe_set_attribute(span, "institute.subdomain", sub)
+            if not (existing_attrs and existing_attrs.get("institute") == sub):
+                safe_set_attribute(span, "institute", sub)
+            ensure_request_tags({"institute.subdomain": sub, "institute": sub})
     except Exception:
         pass
 
@@ -166,6 +168,55 @@ def _finalize_route_str(route_str: str) -> str:
     if route_str and not route_str.startswith("/") and route_str != "__unmatched__":
         route_str = f"/{route_str}"
     return route_str
+
+
+def _extract_route_from_match(resolver_match: Any) -> Optional[str]:
+    if not resolver_match:
+        return None
+    raw_route = getattr(resolver_match, "route", None)
+    if raw_route:
+        route_str = str(raw_route)
+        if "^" in route_str or "(?P<" in route_str or "\\" in route_str or "$" in route_str:
+            route_str = _clean_regex_pattern(route_str)
+        return _finalize_route_str(route_str)
+    if hasattr(resolver_match, "_urlpattern") and hasattr(resolver_match._urlpattern, "pattern"):
+        try:
+            pat = resolver_match._urlpattern.pattern  # type: ignore
+            raw_pattern = pat.regex.pattern if hasattr(pat, "regex") else str(pat)
+            return _finalize_route_str(_clean_regex_pattern(raw_pattern))
+        except Exception:
+            pass
+    url_name = getattr(resolver_match, "url_name", None)
+    if url_name:
+        return _finalize_route_str(str(url_name))
+    return None
+
+
+def _candidate_urlconfs(urlconf: Any = None, request: Any = None) -> list:
+    from django.conf import settings
+
+    candidates = []
+    if urlconf and urlconf not in candidates:
+        candidates.append(urlconf)
+    req_urlconf = getattr(request, "urlconf", None) if request else None
+    if req_urlconf and req_urlconf not in candidates:
+        candidates.append(req_urlconf)
+
+    root_urlconf = getattr(settings, "ROOT_URLCONF", None)
+    if root_urlconf and root_urlconf not in candidates:
+        candidates.append(root_urlconf)
+
+    for attr in ("TENANT_URLCONF", "PUBLIC_SCHEMA_URLCONF"):
+        extra = getattr(settings, attr, None)
+        if extra and extra not in candidates:
+            candidates.append(extra)
+
+    extra_confs = getattr(settings, "TP_TRACE_EXTRA_URLCONFS", None)
+    if isinstance(extra_confs, (list, tuple)):
+        for conf in extra_confs:
+            if conf and conf not in candidates:
+                candidates.append(conf)
+    return candidates
 
 
 def _normalize_route(request, fallback_path: str) -> str:
@@ -356,8 +407,7 @@ def _preresolve_view(path: str, urlconf: Any = None, request: Any = None, method
         return None
 
 
-def _resolve_view_name(request, method: str) -> str:
-    resolver_match = getattr(request, "resolver_match", None)
+def _extract_short_view_from_match(resolver_match: Any, method: str = "") -> str:
     if not resolver_match:
         return "view"
     view_func = getattr(resolver_match, "func", None)
@@ -365,8 +415,8 @@ def _resolve_view_name(request, method: str) -> str:
     if view_func is not None:
         cls = getattr(view_func, "cls", getattr(view_func, "view_class", None))
     actions = getattr(view_func, "actions", {}) if view_func else {}
-    req_method = method.lower()
-    if cls and isinstance(actions, dict) and req_method in actions:
+    req_method = method.lower() if method else ""
+    if cls and isinstance(actions, dict) and req_method and req_method in actions:
         return f"{cls.__name__}.{actions[req_method]}"
     elif cls:
         return cls.__name__
@@ -377,6 +427,75 @@ def _resolve_view_name(request, method: str) -> str:
     elif getattr(resolver_match, "view_name", None):
         return str(resolver_match.view_name)
     return "view"
+
+
+def _resolve_view_name(request, method: str) -> str:
+    return _extract_short_view_from_match(getattr(request, "resolver_match", None), method)
+
+
+def _resolve_request_route_and_view(
+    request: Any, fallback_path: str = "/", method: Optional[str] = None
+) -> Tuple[str, Optional[str], str]:
+    """Resolve (route, full_view, short_view) once per (resolver_match, urlconf, path, method)."""
+    resolver_match = getattr(request, "resolver_match", None) if request is not None else None
+    urlconf = getattr(request, "urlconf", None) if request is not None else None
+    resolve_path = (
+        (getattr(request, "path_info", None) or getattr(request, "path", None) or fallback_path)
+        if request is not None
+        else fallback_path
+    )
+    req_method = method if method is not None else _request_method(request)
+
+    if request is not None:
+        cached = getattr(request, "_tp_resolved_route_view", None)
+        if cached is not None:
+            c_match, c_urlconf, c_path, c_method, c_route, c_full, c_short = cached
+            if c_match is resolver_match and c_urlconf == urlconf and c_path == resolve_path and c_method == req_method:
+                return c_route, c_full, c_short
+
+    route = "__unmatched__"
+    full_view: Optional[str] = None
+    short_view = "view"
+
+    if resolver_match is not None:
+        extracted = _extract_route_from_match(resolver_match)
+        if extracted:
+            route = extracted
+        full_view = _format_view_from_match(resolver_match, req_method)
+        short_view = _extract_short_view_from_match(resolver_match, req_method)
+    elif request is not None:
+        try:
+            from django.urls import resolve
+
+            for conf in _candidate_urlconfs(urlconf, request):
+                try:
+                    match = resolve(resolve_path, urlconf=conf)
+                except Exception:
+                    continue
+                extracted = _extract_route_from_match(match)
+                if extracted:
+                    route = extracted
+                    full_view = _format_view_from_match(match, req_method)
+                    short_view = _extract_short_view_from_match(match, req_method)
+                    break
+        except Exception:
+            pass
+
+    if request is not None:
+        try:
+            request._tp_resolved_route_view = (
+                resolver_match,
+                urlconf,
+                resolve_path,
+                req_method,
+                route,
+                full_view,
+                short_view,
+            )
+        except Exception:
+            pass
+
+    return route, full_view, short_view
 
 
 # -----------------------------------------------------------------------------
@@ -461,24 +580,18 @@ def _tp_trace_django_request_hook(span: Any, request: Any) -> None:
                 sub = str(inst.subdomain)
                 safe_set_attribute(span, "institute.subdomain", sub)
                 safe_set_attribute(span, "institute", sub)
-                set_request_tag("institute.subdomain", sub)
-                set_request_tag("institute", sub)
+                ensure_request_tags({"institute.subdomain": sub, "institute": sub})
         except Exception:
             pass
 
-        # 2. Context tokens & pre-resolution
+        # 2. Context tokens & single pre-resolution
         cfg = attempt(_get_config, default=None, _label="request_config")
-        method = getattr(request, "method", "GET").upper()
+        method = _request_method(request)
         path = getattr(request, "path", "/")
-        resolve_path = getattr(request, "path_info", None) or path
 
-        preresolved_route = _preresolve_route(resolve_path, getattr(request, "urlconf", None), request=request)
+        preresolved_route, preresolved_view, _ = _resolve_request_route_and_view(request, path, method)
         route_to_publish = preresolved_route if (preresolved_route and preresolved_route != "__unmatched__") else None
         route_token = set_request_route(route_to_publish, method)
-
-        preresolved_view = _preresolve_view(
-            resolve_path, getattr(request, "urlconf", None), request=request, method=method
-        )
         view_token = set_request_view(preresolved_view)
 
         start_time = time.monotonic()
@@ -545,8 +658,6 @@ def _tp_trace_django_request_hook(span: Any, request: Any) -> None:
         attempt(span.update_name, start_span_name)
         safe_set_attribute(span, "resource.name", start_span_name)
         safe_set_attribute(span, "normalized.operation", start_span_name)
-
-        _apply_static_tags(span)
     except Exception:
         logger.debug("Error in django request hook", exc_info=True)
 
@@ -586,7 +697,14 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
         status_code = attempt(int, status_code, default=200, _label="response.status_code.int")
         error = status_code >= 500
 
-        norm_route = attempt(_normalize_route, request, path, default="__unmatched__", _label="normalize_route")
+        norm_route, _, view_name = attempt(
+            _resolve_request_route_and_view,
+            request,
+            path,
+            method,
+            default=("__unmatched__", None, "view"),
+            _label="resolve_route_view",
+        )
         if not norm_route or norm_route == "__unmatched__":
             current_ctx_route = get_current_route()
             if current_ctx_route and current_ctx_route != "__unmatched__":
@@ -599,8 +717,6 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
         )
         final_route = str(status_code) if (not norm_route or norm_route == "__unmatched__") else norm_route
         attempt(span.update_name, final_span_name, _label="update_span_name")
-
-        view_name = attempt(_resolve_view_name, request, method, default="view", _label="view_name")
 
         sanitized, target_url, url_path = _apply_sanitized_url_attributes(span, request, cfg=cfg, path=path)
 
@@ -684,9 +800,11 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
     finally:
         if span is not None:
             try:
-                for key, value in get_current_tags().items():
-                    if value is not None:
-                        safe_set_attribute(span, "tp_trace.metric." + str(key), str(value))
+                tags = current_tags.get()
+                if tags:
+                    for key, value in tags.items():
+                        if value is not None:
+                            safe_set_attribute(span, "tp_trace.metric." + str(key), str(value))
             except Exception:
                 pass
         if view_token is not None:
@@ -694,7 +812,8 @@ def _tp_trace_django_response_hook(span: Any, request: Any, response: Any) -> No
         if route_token is not None:
             attempt(reset_request_route, route_token, _label="reset_route")
         attempt(reset_request_tags, _label="reset_tags")
-        try:
-            delattr(request, "_tp_request_context")
-        except Exception:
-            pass
+        for attr in ("_tp_request_context", "_tp_resolved_route_view"):
+            try:
+                delattr(request, attr)
+            except Exception:
+                pass

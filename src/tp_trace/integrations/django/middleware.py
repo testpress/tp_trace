@@ -28,16 +28,25 @@ def _inspect_and_propagate_request_tags(request: Any) -> None:
         if institute:
             subdomain = getattr(institute, "subdomain", None)
             if subdomain:
-                from tp_trace.route_context import set_request_tag
+                sub = str(subdomain)
+                from tp_trace.route_context import current_tags, ensure_request_tags
 
-                set_request_tag("institute.subdomain", str(subdomain))
-                set_request_tag("institute", str(subdomain))
+                tags = current_tags.get()
+                if tags is not None and tags.get("institute.subdomain") == sub and tags.get("institute") == sub:
+                    return
+                ensure_request_tags({"institute.subdomain": sub, "institute": sub})
     except Exception:
         pass
 
 
 def _inspect_request_args(args: Any) -> None:
-    for arg in args:
+    if not args:
+        return
+    first = args[0]
+    if hasattr(first, "META") or hasattr(first, "path"):
+        _inspect_and_propagate_request_tags(first)
+        return
+    for arg in args[1:]:
         if hasattr(arg, "META") or hasattr(arg, "path"):
             _inspect_and_propagate_request_tags(arg)
             break
@@ -228,10 +237,11 @@ def _finalize_unended_root_span(official_middleware: Any, request: Any, exc: Bas
             if route_token is not None:
                 attempt(reset_request_route, route_token, _label="reset_route")
             attempt(reset_request_tags, _label="reset_tags")
-            try:
-                delattr(request, "_tp_request_context")
-            except Exception:
-                pass
+            for attr in ("_tp_request_context", "_tp_resolved_route_view"):
+                try:
+                    delattr(request, attr)
+                except Exception:
+                    pass
     except Exception:
         # Telemetry failures must never suppress or alter host exception
         pass

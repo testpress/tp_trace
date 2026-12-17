@@ -10,11 +10,19 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from opentelemetry.trace import SpanKind, get_current_span
 
 from tp_trace.config_access import get_config as _get_config, set_config as set_config
-from tp_trace.route_context import reset_request_route, reset_request_view, set_request_route, set_request_view
+from tp_trace.route_context import (
+    current_method,
+    current_route,
+    current_view,
+    reset_request_route,
+    reset_request_view,
+    set_request_route,
+    set_request_view,
+)
 from tp_trace.safety import UNTRACED, attempt, safe_enrich, safe_set_attribute, safe_update_name
 from tp_trace.tracing import has_unsampled_recording_parent, traced_span
 
-from .request import _format_view_from_match, _normalize_route, _request_method, _resolve_view_name
+from .request import _request_method, _resolve_request_route_and_view
 
 _in_view_dispatch: ContextVar[bool] = ContextVar("in_view_dispatch", default=False)
 _RESPONSE_PARENT_SPANS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
@@ -49,8 +57,13 @@ def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any
         try:
             response = wrapped(*args, **kwargs)
         except Exception:
-            norm_route = attempt(
-                _normalize_route, request, initial_route, default=initial_route, _label="normalize_route"
+            norm_route, _, _ = attempt(
+                _resolve_request_route_and_view,
+                request,
+                initial_route,
+                method,
+                default=(initial_route, None, "view"),
+                _label="resolve_route_view",
             )
             if norm_route and norm_route != "__unmatched__":
                 safe_set_attribute(span, "http.route", norm_route)
@@ -61,8 +74,14 @@ def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any
         # Post-application enrichment must never alter the result. Each step
         # degrades independently so a failure here cannot affect what the
         # application returned.
-        raw_view_name = attempt(_resolve_view_name, request, method, default="view", _label="view_name")
-        norm_route = attempt(_normalize_route, request, initial_route, default=initial_route, _label="normalize_route")
+        norm_route, _, raw_view_name = attempt(
+            _resolve_request_route_and_view,
+            request,
+            initial_route,
+            method,
+            default=(initial_route, None, "view"),
+            _label="resolve_route_view",
+        )
 
         safe_update_name(span, f"django.view.{raw_view_name}")
         safe_set_attribute(span, "django.view", raw_view_name)
@@ -103,7 +122,7 @@ def traced_view_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs: An
 
         view_cls_name = plan.attrs.get("django.view.class") or "View"
         exact_view = f"{view_cls_name}.{plan.handler_method}" if plan.handler_method else view_cls_name
-        view_token = set_request_view(exact_view)
+        view_token = set_request_view(exact_view) if current_view.get() != exact_view else None
         route_token = None
         try:
             with traced_span(
@@ -147,7 +166,7 @@ def _run_unsampled_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs:
         return wrapped(*args, **kwargs)
     _, _, full_view_name, request, _, _, handler_method, _ = target
     exact_view = f"{full_view_name}.{handler_method}" if handler_method else full_view_name
-    view_token = set_request_view(exact_view)
+    view_token = set_request_view(exact_view) if current_view.get() != exact_view else None
     route_token = None
     try:
         _, route_token = _bind_dispatch_route(request)
@@ -160,13 +179,22 @@ def _run_unsampled_dispatch(wrapped: Callable, instance: Any, args: Any, kwargs:
 
 def _bind_get_response_context(request: Any, initial_route: str) -> Tuple[str, Any, Any]:
     method = attempt(_request_method, request, default="GET", _label="request.method")
-    pre_route = attempt(_normalize_route, request, initial_route, default=initial_route, _label="normalize_route")
-    route_token = set_request_route(pre_route, method) if pre_route and pre_route != "__unmatched__" else None
-    match = attempt(getattr, request, "resolver_match", default=None, _label="resolver_match")
-    resolved_view = (
-        attempt(_format_view_from_match, match, method, default=None, _label="view_format") if match else None
+    pre_route, resolved_view, _ = attempt(
+        _resolve_request_route_and_view,
+        request,
+        initial_route,
+        method,
+        default=(initial_route, None, "view"),
+        _label="resolve_route_view",
     )
-    view_token = set_request_view(resolved_view) if resolved_view else None
+    route_token = (
+        set_request_route(pre_route, method)
+        if pre_route
+        and pre_route != "__unmatched__"
+        and (current_route.get() != pre_route or current_method.get() != method)
+        else None
+    )
+    view_token = set_request_view(resolved_view) if resolved_view and current_view.get() != resolved_view else None
     return method, route_token, view_token
 
 
@@ -174,16 +202,19 @@ def _bind_dispatch_route(request: Any) -> Tuple[Optional[str], Any]:
     if request is None:
         return None, None
     initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
-    norm_route = attempt(
-        _normalize_route,
+    req_method = attempt(_request_method, request, default="GET", _label="request.method")
+    norm_route, _, _ = attempt(
+        _resolve_request_route_and_view,
         request,
         initial_route,
-        default="__unmatched__",
-        _label="normalize_route",
+        req_method,
+        default=("__unmatched__", None, "view"),
+        _label="resolve_route_view",
     )
     if norm_route and norm_route != "__unmatched__":
-        req_method = attempt(_request_method, request, default="GET", _label="request.method")
-        return norm_route, set_request_route(norm_route, req_method)
+        if current_route.get() != norm_route or current_method.get() != req_method:
+            return norm_route, set_request_route(norm_route, req_method)
+        return norm_route, None
     return None, None
 
 
