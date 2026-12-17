@@ -983,3 +983,50 @@ def test_celery_context_propagation_nested_request_headers_fallback():
     assert consumer.parent is not None
     assert format(consumer.parent.span_id, "016x") == parent_span_id_hex
 
+
+def test_celery_metadata_lookup_gated_to_producer_and_consumer(monkeypatch):
+    """RouteEnrichingSpanProcessor only reads Celery creation metadata for PRODUCER/CONSUMER spans."""
+    from opentelemetry.sdk.util.instrumentation import InstrumentationScope
+    from tp_trace.integrations.celery.context import CeleryCreationMeta
+    from tp_trace.route_context import RouteEnrichingSpanProcessor
+
+    processor = RouteEnrichingSpanProcessor()
+    calls = []
+
+    def fake_get_meta():
+        calls.append(True)
+        return CeleryCreationMeta(
+            action="apply_async",
+            bounded_operation="celery.apply_async.sample.tasks.add",
+            span_name="sample.tasks.add.apply_async",
+        )
+
+    monkeypatch.setattr(celery_context, "get_celery_creation_meta", fake_get_meta)
+
+    for non_celery_kind in (SpanKind.INTERNAL, SpanKind.CLIENT, SpanKind.SERVER):
+        span = MagicMock()
+        span.kind = non_celery_kind
+        span.attributes = {}
+        processor.on_start(span)
+
+    assert calls == []
+
+    for celery_kind, action, expected_op in (
+        (SpanKind.PRODUCER, "apply_async", "celery.apply_async.sample.tasks.add"),
+        (SpanKind.CONSUMER, "run", "celery.run.sample.tasks.add"),
+    ):
+        def _meta(act=action, op=expected_op):
+            calls.append(act)
+            return CeleryCreationMeta(action=act, bounded_operation=op, span_name=f"sample.tasks.add.{act}")
+
+        monkeypatch.setattr(celery_context, "get_celery_creation_meta", _meta)
+        span = MagicMock()
+        span.kind = celery_kind
+        span.attributes = {}
+        span.instrumentation_scope = InstrumentationScope("opentelemetry.instrumentation.celery")
+        processor.on_start(span)
+        span.set_attribute.assert_any_call("tp_trace.celery.owned", True)
+        span.set_attribute.assert_any_call("normalized.service", "celery")
+        span.set_attribute.assert_any_call("normalized.operation", expected_op)
+
+    assert calls == ["apply_async", "run"]

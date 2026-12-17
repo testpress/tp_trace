@@ -185,36 +185,35 @@ class RouteEnrichingSpanProcessor(SpanProcessor):
                     if v is not None:
                         span.set_attribute(k, v)
 
-            # Check for owned Celery span creation
-            try:
-                from tp_trace.integrations.celery.context import get_celery_creation_meta
-
-                celery_meta = get_celery_creation_meta()
-            except Exception:
-                celery_meta = None
-
-            if celery_meta is not None:
-                scope = getattr(span, "instrumentation_scope", None) or getattr(span, "instrumentation_info", None)
-                scope_name = getattr(scope, "name", None)
-                span_kind = getattr(span, "kind", None)
-                if span_kind is None and hasattr(span, "_kind"):
-                    span_kind = getattr(span, "_kind", None)
-                expected_kind = SpanKind.PRODUCER if celery_meta.action == "apply_async" else SpanKind.CONSUMER
-                if scope_name == "opentelemetry.instrumentation.celery" and span_kind == expected_kind:
-                    span.set_attribute("tp_trace.celery.owned", True)
-                    span.set_attribute("normalized.service", "celery")
-                    span.set_attribute("normalized.operation", celery_meta.bounded_operation)
-                    span.set_attribute("error", False)
-                    safe_update_name(span, celery_meta.span_name)
-                    view = get_current_view()
-                    if view and celery_meta.action == "apply_async":
-                        span.set_attribute("celery.trigger.view", view)
-                    return
-
-            existing = getattr(span, "attributes", None) or {}
             span_kind = getattr(span, "kind", None)
             if span_kind is None and hasattr(span, "_kind"):
                 span_kind = getattr(span, "_kind", None)
+
+            if span_kind in (SpanKind.PRODUCER, SpanKind.CONSUMER):
+                # Check for owned Celery span creation
+                try:
+                    from tp_trace.integrations.celery.context import get_celery_creation_meta
+
+                    celery_meta = get_celery_creation_meta()
+                except Exception:
+                    celery_meta = None
+
+                if celery_meta is not None:
+                    scope = getattr(span, "instrumentation_scope", None) or getattr(span, "instrumentation_info", None)
+                    scope_name = getattr(scope, "name", None)
+                    expected_kind = SpanKind.PRODUCER if celery_meta.action == "apply_async" else SpanKind.CONSUMER
+                    if scope_name == "opentelemetry.instrumentation.celery" and span_kind == expected_kind:
+                        span.set_attribute("tp_trace.celery.owned", True)
+                        span.set_attribute("normalized.service", "celery")
+                        span.set_attribute("normalized.operation", celery_meta.bounded_operation)
+                        span.set_attribute("error", False)
+                        safe_update_name(span, celery_meta.span_name)
+                        view = get_current_view()
+                        if view and celery_meta.action == "apply_async":
+                            span.set_attribute("celery.trigger.view", view)
+                        return
+
+            existing = getattr(span, "attributes", None) or {}
             is_client_or_internal = span_kind in (SpanKind.CLIENT, SpanKind.INTERNAL)
             is_db_or_cache = bool(existing.get("db.system") or existing.get("db.name"))
             route = get_current_route()
