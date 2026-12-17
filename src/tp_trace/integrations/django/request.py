@@ -89,6 +89,10 @@ def _apply_request_callback(span: Any, request: Any = None, response: Any = None
 
 
 _PARAM_REGEX = re.compile(r"<(?:[a-zA-Z0-9_]+:)?([a-zA-Z0-9_]+)>")
+_NAMED_GROUP_REGEX = re.compile(r"\(\?P<([^>]+)>[^\)]+\)")
+_BRACKET_REGEX = re.compile(r"\[[^\]]+\]\+?")
+_DIGIT_REGEX = re.compile(r"\\d\+?")
+_WORD_REGEX = re.compile(r"\\w\+?")
 
 
 def _format_trace_id(trace_id_int: int) -> str:
@@ -141,18 +145,19 @@ def _resolve_client_address(request: Any, trusted_proxies: Optional[list] = None
     return remote_ip
 
 
+@functools.lru_cache(maxsize=512)
 def _clean_regex_pattern(pattern: str) -> str:
-    """Clean regex url pattern down to normalized route template."""
+    """Clean regex url pattern down to normalized route template (bounded pure cache)."""
     p = str(pattern).lstrip("^").rstrip("$")
-    p = re.sub(r"\(\?P<([^>]+)>[^\)]+\)", r"<\1>", p)
+    p = _NAMED_GROUP_REGEX.sub(r"<\1>", p)
     p = _PARAM_REGEX.sub(r"<\1>", p)
     # Clean up escaped slashes or dots: \/ -> /, \. -> .
     p = p.replace(r"\/", "/").replace(r"\.", ".")
 
     # Clean up any leftover regex syntax (e.g. \w+, [0-9]+)
-    p = re.sub(r"\[[^\]]+\]\+?", "*", p)
-    p = re.sub(r"\\d\+?", "*", p)
-    p = re.sub(r"\\w\+?", "*", p)
+    p = _BRACKET_REGEX.sub("*", p)
+    p = _DIGIT_REGEX.sub("*", p)
+    p = _WORD_REGEX.sub("*", p)
 
     if not p:
         return "/"
@@ -161,6 +166,7 @@ def _clean_regex_pattern(pattern: str) -> str:
     return p
 
 
+@functools.lru_cache(maxsize=512)
 def _finalize_route_str(route_str: str) -> str:
     """Shared tail of route normalization.
 
@@ -180,10 +186,7 @@ def _extract_route_from_match(resolver_match: Any) -> Optional[str]:
         return None
     raw_route = getattr(resolver_match, "route", None)
     if raw_route:
-        route_str = str(raw_route)
-        if "^" in route_str or "(?P<" in route_str or "\\" in route_str or "$" in route_str:
-            route_str = _clean_regex_pattern(route_str)
-        return _finalize_route_str(route_str)
+        return _finalize_route_str(str(raw_route))
     if hasattr(resolver_match, "_urlpattern") and hasattr(resolver_match._urlpattern, "pattern"):
         try:
             pat = resolver_match._urlpattern.pattern  # type: ignore

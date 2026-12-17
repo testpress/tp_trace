@@ -1499,3 +1499,66 @@ def test_constant_view_attributes_cannot_mutate_or_leak_across_requests():
     assert "http.route" not in plan.attrs
     assert "institute.subdomain" not in plan.attrs
     assert "req_tag" not in plan.attrs
+
+
+def test_route_pattern_cleanup_bounded_cache_across_urlconfs():
+    """Pure route-pattern cleanup uses a bounded cache and preserves identical labels across URLconfs."""
+    import sys
+    import types
+    from django.urls import re_path
+    from tp_trace.integrations.django.request import (
+        _clean_regex_pattern,
+        _finalize_route_str,
+        _resolve_request_route_and_view,
+    )
+
+    assert _clean_regex_pattern.cache_info().maxsize == 512
+    assert _finalize_route_str.cache_info().maxsize == 512
+
+    _clean_regex_pattern.cache_clear()
+    _finalize_route_str.cache_clear()
+
+    # Fill past maxsize to confirm cache stays bounded
+    for i in range(600):
+        _clean_regex_pattern(f"^api/v1/items/(?P<id_{i}>[0-9]+)/$")
+    assert _clean_regex_pattern.cache_info().currsize == 512
+
+    def view_a(request, pk):
+        return HttpResponse("a")
+
+    def view_b(request, pk):
+        return HttpResponse("b")
+
+    mod_a = types.ModuleType("tests._tmp_urlconf_a")
+    mod_a.urlpatterns = [re_path(r"^api/v2\.3/items/(?P<pk>\d+)/$", view_a, name="item-a")]
+    mod_b = types.ModuleType("tests._tmp_urlconf_b")
+    mod_b.urlpatterns = [
+        re_path(r"^api/v2\.3/items/(?P<pk>\d+)/$", view_b, name="item-b"),
+        re_path(r"^api/v2\.3/other/(?P<pk>\d+)/$", view_b, name="other-b"),
+    ]
+    sys.modules[mod_a.__name__] = mod_a
+    sys.modules[mod_b.__name__] = mod_b
+    try:
+        req_a = RequestFactory().get("/api/v2.3/items/42/")
+        req_a.urlconf = mod_a.__name__
+        route_a, full_a, _ = _resolve_request_route_and_view(req_a, "/api/v2.3/items/42/", "GET")
+
+        req_b = RequestFactory().get("/api/v2.3/items/99/")
+        req_b.urlconf = mod_b.__name__
+        route_b, full_b, _ = _resolve_request_route_and_view(req_b, "/api/v2.3/items/99/", "GET")
+
+        req_other = RequestFactory().get("/api/v2.3/other/99/")
+        req_other.urlconf = mod_b.__name__
+        route_other, _, _ = _resolve_request_route_and_view(req_other, "/api/v2.3/other/99/", "GET")
+
+        assert route_a == "/api/v2.3/items/<pk>/"
+        assert route_b == "/api/v2.3/items/<pk>/"
+        assert route_other == "/api/v2.3/other/<pk>/"
+        assert full_a.endswith("view_a")
+        assert full_b.endswith("view_b")
+        assert _finalize_route_str.cache_info().hits >= 1
+        _clean_regex_pattern(r"^api/v2\.3/items/(?P<pk>\d+)/$")
+        assert _clean_regex_pattern.cache_info().hits >= 1
+    finally:
+        sys.modules.pop(mod_a.__name__, None)
+        sys.modules.pop(mod_b.__name__, None)
