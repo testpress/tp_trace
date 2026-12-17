@@ -469,3 +469,41 @@ def test_unsampled_view_wrappers_preserve_exceptions_and_unknown_sampling(monkey
     assert not _in_view_dispatch.get()
     assert [n for n, k, _ in rec_capture.started if k == SpanKind.INTERNAL] == []
     rec_provider.shutdown()
+
+
+@pytest.mark.parametrize("sampled", [False, True])
+def test_view_dispatch_survives_raising_request_proxy_path(monkeypatch, sampled):
+    provider = TracerProvider(sampler=ALWAYS_ON if sampled else RecordOnlySampler())
+    tracer = provider.get_tracer("test.proxy")
+    monkeypatch.setattr(tracing, "get_tracer", lambda name: tracer)
+
+    class HostileRequestProxy:
+        method = "GET"
+
+        def __bool__(self):
+            raise RuntimeError("proxy bool failed")
+
+        @property
+        def path(self):
+            raise RuntimeError("proxy path failed")
+
+    class DummyView:
+        def get(self, req):
+            return "ok"
+
+        def dispatch(self, req):
+            calls.append(req)
+            return self.get(req)
+
+    calls = []
+    view = DummyView()
+    proxy = HostileRequestProxy()
+
+    with tracer.start_as_current_span("GET /proxy/", kind=SpanKind.SERVER):
+        assert traced_view_dispatch(view.dispatch, view, (proxy,), {}) == "ok"
+
+    assert calls == [proxy]
+    assert get_current_route() is None
+    assert get_current_view() is None
+    assert not _in_view_dispatch.get()
+    provider.shutdown()

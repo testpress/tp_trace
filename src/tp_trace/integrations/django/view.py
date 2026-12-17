@@ -171,12 +171,13 @@ def _bind_get_response_context(request: Any, initial_route: str) -> Tuple[str, A
 
 
 def _bind_dispatch_route(request: Any) -> Tuple[Optional[str], Any]:
-    if not request:
+    if request is None:
         return None, None
+    initial_route = attempt(getattr, request, "path", default="/", _label="request.path")
     norm_route = attempt(
         _normalize_route,
         request,
-        getattr(request, "path", "/"),
+        initial_route,
         default="__unmatched__",
         _label="normalize_route",
     )
