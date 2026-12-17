@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [0.4.7] - 2026-12-17
+
+### Changed
+- Normalize spans once on the background batch export path, removing duplicate request-thread normalization.
+- Resolve Django route and view once per request and reuse cached route resolution across request/view hooks.
+- Read `project_name` and `cluster_name` from Resource in the request-breakdown processor instead of stamping them on every span.
+- Add a fast path for rule-based sampling when no endpoint rules or ignores are configured.
+- Gate Celery metadata lookups to producer and consumer spans only.
+- Replace `attempt(...)` wrappers with direct exception handling on measured Django and PostgreSQL hot paths.
+- Reuse constant Django view span attribute mappings.
+- Cache pure route-pattern cleanup with a bounded LRU cache.
+
 ## [0.4.6] - 2026-12-16
 
 - Remove emoji prefixes from trace span names across all integrations.
