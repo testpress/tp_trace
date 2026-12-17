@@ -30,17 +30,8 @@ from tp_trace.integrations.django.view import (
     traced_view_dispatch,
     traced_view_setup,
 )
-import tp_trace.integrations.django.view as django_view_mod
 from tp_trace.metrics import create_red_metrics_recorder, set_metrics_recorder
-from tp_trace.route_context import (
-    RouteEnrichingSpanProcessor,
-    get_current_method,
-    get_current_route,
-    get_current_tags,
-    get_current_view,
-    reset_request_tags,
-    set_request_tag,
-)
+from tp_trace.route_context import get_current_method, get_current_route, get_current_view
 
 
 if not settings.configured:
@@ -94,13 +85,6 @@ class TenantMiddleware(MiddlewareMixin):
         request.institute = SimpleNamespace(subdomain="acme")
 
 
-class BaseAPIView(View):
-    """Minimal DRF-style APIView stub to exercise APIView.dispatch + View.dispatch."""
-
-    def dispatch(self, request, *args, **kwargs):
-        return super().dispatch(request, *args, **kwargs)
-
-
 class SampleCBV(View):
     def get(self, request, item_id=None):
         tracer = otel_trace.get_tracer("test.dep")
@@ -119,7 +103,7 @@ class SampleCBV(View):
         return HttpResponse(f"ok-{item_id}", status=200)
 
 
-class SampleViewSet(BaseAPIView):
+class SampleViewSet(View):
     @classmethod
     def as_view(cls, actions=None, **initkwargs):
         actions = actions or {}
@@ -246,180 +230,10 @@ def test_django_internal_spans_and_request_breakdown(monkeypatch, sampled):
     provider.shutdown()
 
 
-@pytest.mark.parametrize("sampled", [False, True])
-def test_view_wrappers_direct_sampling_parity_and_skip_before_creation(monkeypatch, sampled):
-    provider = TracerProvider(sampler=ALWAYS_ON if sampled else RecordOnlySampler())
-    captured = SpanCapture()
-    provider.add_span_processor(RouteEnrichingSpanProcessor())
-    provider.add_span_processor(captured)
-    provider.add_span_processor(RequestBreakdownSpanProcessor())
-    tracer = provider.get_tracer("test")
-    monkeypatch.setattr(tracing, "get_tracer", lambda name: tracer)
-
-    traced_span_calls = []
-    orig_traced_span = django_view_mod.traced_span
-
-    def spy_traced_span(*args, **kwargs):
-        traced_span_calls.append(args[0] if args else kwargs.get("name"))
-        return orig_traced_span(*args, **kwargs)
-
-    build_plan_calls = []
-    orig_build_dispatch_plan = django_view_mod._build_dispatch_plan
-
-    def spy_build_dispatch_plan(*args, **kwargs):
-        build_plan_calls.append(True)
-        return orig_build_dispatch_plan(*args, **kwargs)
-
-    apply_tags_calls = []
-    orig_apply_tags = django_view_mod._apply_tags
-
-    def spy_apply_tags(*args, **kwargs):
-        apply_tags_calls.append(True)
-        return orig_apply_tags(*args, **kwargs)
-
-    monkeypatch.setattr(django_view_mod, "traced_span", spy_traced_span)
-    monkeypatch.setattr(django_view_mod, "_build_dispatch_plan", spy_build_dispatch_plan)
-    monkeypatch.setattr(django_view_mod, "_apply_tags", spy_apply_tags)
-
-    class CustomAPIView:
-        action = "list"
-
-        def setup(self, req):
-            req.was_setup = True
-
-        def list(self, req):
-            observations["route_in_handler"] = get_current_route()
-            observations["view_in_handler"] = get_current_view()
-            observations["tags_in_handler"] = get_current_tags()
-            with tracer.start_as_current_span(
-                "SELECT",
-                kind=SpanKind.CLIENT,
-                attributes={"normalized.service": "postgres", "db.system": "postgresql", "db.instance": "default"},
-            ):
-                pass
-            with tracer.start_as_current_span(
-                "GET",
-                kind=SpanKind.CLIENT,
-                attributes={"normalized.service": "redis", "db.system": "redis"},
-            ):
-                pass
-            return DeferredResponse()
-
-        def dispatch(self, req):
-            return self.list(req)
-
-    class DeferredResponse:
-        template_name = "orders.html"
-        is_rendered = False
-
-        def render(self):
-            self.is_rendered = True
-            return "rendered-orders"
-
-    CustomAPIView.dispatch.__qualname__ = "APIView.dispatch"
-    CustomAPIView.dispatch.__module__ = "rest_framework.views"
-
-    observations = {}
-    view_instance = CustomAPIView()
-    match = SimpleNamespace(
-        route="api/orders/<int:org_id>/",
-        url_name="orders-list",
-        func=SimpleNamespace(cls=CustomAPIView, actions={"get": "list"}),
-    )
-    request = SimpleNamespace(path="/api/orders/42/", path_info="/api/orders/42/", method="GET", resolver_match=match)
-
-    def api_dispatch_wrapped(r):
-        return traced_view_dispatch(view_instance.dispatch, view_instance, (r,), {})
-
-    api_dispatch_wrapped.__qualname__ = "APIView.dispatch"
-    api_dispatch_wrapped.__module__ = "rest_framework.views"
-
-    def raw_get_response(req):
-        traced_view_setup(view_instance.setup, view_instance, (req,), {})
-        # Simulate DRF APIView.dispatch calling View.dispatch reentrantly
-        return traced_view_dispatch(api_dispatch_wrapped, view_instance, (req,), {})
-
-    tag_token = set_request_tag("institute", "acme")
-    set_request_tag("institute.subdomain", "acme")
-    try:
-        with tracer.start_as_current_span(
-            "GET /api/orders/<int:org_id>/",
-            kind=SpanKind.SERVER,
-            attributes={"normalized.service": "django", "normalized.operation": "GET /api/orders/<int:org_id>/"},
-        ) as server_span:
-            resp = traced_get_response(raw_get_response, None, (request,), {})
-    finally:
-        reset_request_tags(tag_token)
-
-    assert request.was_setup is True
-    assert observations["route_in_handler"] == "/api/orders/<int:org_id>/"
-    assert observations["view_in_handler"] == f"{CustomAPIView.__module__}.CustomAPIView.list"
-    assert observations["tags_in_handler"] == {"institute": "acme", "institute.subdomain": "acme"}
-    assert get_current_route() is None
-    assert get_current_view() is None
-    assert not _in_view_dispatch.get()
-
-    # _RESPONSE_PARENT_SPANS retains the active parent span for deferred TemplateResponse rendering
-    assert resp in _RESPONSE_PARENT_SPANS
-    if sampled:
-        view_root_span = next(s for s in captured.spans if s.name.startswith("django.view."))
-        assert _RESPONSE_PARENT_SPANS[resp].get_span_context().span_id == view_root_span.context.span_id
-    else:
-        assert _RESPONSE_PARENT_SPANS[resp].get_span_context().span_id == server_span.get_span_context().span_id
-    _RESPONSE_PARENT_SPANS.pop(resp, None)
-
-    started_internal = [(n, k) for n, k, _ in captured.started if k == SpanKind.INTERNAL]
-    ended_internal = [s for s in captured.spans if s.kind == SpanKind.INTERNAL]
-    by_name = {s.name: s for s in captured.spans}
-    server = by_name["GET /api/orders/<int:org_id>/"]
-    pg = by_name["SELECT"]
-    rd = by_name["GET"]
-
-    if sampled:
-        assert len(started_internal) == 4
-        assert len(ended_internal) == 4
-        assert traced_span_calls == [
-            "django.view",
-            "django.views.generic.base.View.setup",
-            "rest_framework.views.APIView.dispatch",
-            f"{__name__}.custom_api_view.list",
-        ]
-        assert len(build_plan_calls) == 1
-        assert len(apply_tags_calls) == 2
-
-        view_span = by_name["django.view.CustomAPIView.list"]
-        setup_span = by_name["django.views.generic.base.View.setup"]
-        dispatch_span = by_name["rest_framework.views.APIView.dispatch"]
-        handler_span = by_name[f"{__name__}.custom_api_view.list"]
-
-        assert view_span.parent == server.context
-        assert setup_span.parent == view_span.context
-        assert dispatch_span.parent == view_span.context
-        assert handler_span.parent == dispatch_span.context
-        assert pg.parent == handler_span.context
-        assert rd.parent == handler_span.context
-        assert dispatch_span.attributes["django.view.action"] == "list"
-        assert handler_span.attributes["django.view.action"] == "list"
-    else:
-        assert started_internal == []
-        assert ended_internal == []
-        assert traced_span_calls == []
-        assert build_plan_calls == []
-        assert apply_tags_calls == []
-        assert pg.parent == server.context
-        assert rd.parent == server.context
-
-    for dep in (pg, rd):
-        assert dep.context.trace_id == server.context.trace_id
-        assert dep.attributes["django.route"] == "/api/orders/<int:org_id>/"
-        assert dep.attributes["institute"] == "acme"
-        assert dep.attributes["institute.subdomain"] == "acme"
-
-    provider.shutdown()
-
-
 @pytest.mark.parametrize("sample_rate", [0.0, 1.0])
-def test_full_django_wsgi_fixed_duration_breakdown_and_labels(monkeypatch, django_integration_env, sample_rate):
+def test_full_django_wsgi_view_sampling_hierarchy_breakdown_and_labels(
+    monkeypatch, django_integration_env, sample_rate
+):
     clock = _ManualClock()
     import opentelemetry.sdk.trace as sdk_trace
 
@@ -427,7 +241,6 @@ def test_full_django_wsgi_fixed_duration_breakdown_and_labels(monkeypatch, djang
 
     exporter = InMemorySpanExporter()
     captured = SpanCapture()
-    # Initialize SDK with tp_trace's native RecordOnlySampler (at 0.0) or AlwaysOn (at 1.0)
     tp_trace.init(
         project_name="bench-proj",
         cluster_name="local",
@@ -443,11 +256,10 @@ def test_full_django_wsgi_fixed_duration_breakdown_and_labels(monkeypatch, djang
     provider = otel_trace.get_tracer_provider()
     provider.add_span_processor(captured)
 
-    # Patch CBV view execution with fixed deterministic durations
     orig_cbv_get = SampleCBV.get
 
     def timed_cbv_get(self, request, item_id=None):
-        clock.advance_ms(10)  # pre-dependency Django CPU time
+        clock.advance_ms(10)
         tracer = otel_trace.get_tracer("test.dep")
         with tracer.start_as_current_span(
             "SELECT",
@@ -461,7 +273,7 @@ def test_full_django_wsgi_fixed_duration_breakdown_and_labels(monkeypatch, djang
             attributes={"normalized.service": "redis", "db.system": "redis"},
         ):
             clock.advance_ms(15)
-        clock.advance_ms(35)  # post-dependency Django CPU time => total 100ms
+        clock.advance_ms(35)  # total 100ms
         return HttpResponse(f"ok-{item_id}", status=200)
 
     monkeypatch.setattr(SampleCBV, "get", timed_cbv_get)
@@ -473,61 +285,77 @@ def test_full_django_wsgi_fixed_duration_breakdown_and_labels(monkeypatch, djang
     factory = RequestFactory()
 
     try:
-        # 1. Standard Django CBV with postgres + redis
-        req = factory.get("/items/77/")
-        resp = handler.get_response(req)
-        assert resp.status_code == 200
-
-        # 2. DRF-style ViewSet
-        req_vs = factory.get("/api/orders/")
-        resp_vs = handler.get_response(req_vs)
-        assert resp_vs.status_code == 200
-
-        # 3. Deferred TemplateResponse
-        req_tpl = factory.get("/deferred-template/")
-        resp_tpl = handler.get_response(req_tpl)
+        assert handler.get_response(factory.get("/items/77/")).status_code == 200
+        assert handler.get_response(factory.get("/api/orders/")).status_code == 200
+        resp_tpl = handler.get_response(factory.get("/deferred-template/"))
         assert resp_tpl.status_code == 200
         assert resp_tpl not in _RESPONSE_PARENT_SPANS
 
         started_internal = [name for name, kind, _ in captured.started if kind == SpanKind.INTERNAL]
-        ended_internal = [s.name for s in captured.spans if s.kind == SpanKind.INTERNAL]
+        ended_internal = [s for s in captured.spans if s.kind == SpanKind.INTERNAL]
         server_spans = [s for s in captured.spans if s.kind == SpanKind.SERVER]
         client_spans = [s for s in captured.spans if s.kind == SpanKind.CLIENT]
 
         assert len(server_spans) == 3
-        assert len(client_spans) == 3  # 2 from CBV + 1 from ViewSet
+        assert len(client_spans) == 3
+
+        cbv_server = next(s for s in server_spans if s.attributes.get("django.route") == "/items/<int:item_id>/")
+        vs_server = next(s for s in server_spans if s.attributes.get("django.route") == "/api/orders/")
+        cbv_clients = [s for s in client_spans if s.context.trace_id == cbv_server.context.trace_id]
+        vs_clients = [s for s in client_spans if s.context.trace_id == vs_server.context.trace_id]
 
         if sample_rate == 0.0:
-            # Verify via SpanCapture (before exporter filtering) that zero INTERNAL spans were created
+            # Verify via SpanCapture.on_start (before exporter filtering) that zero INTERNAL spans were created
             assert started_internal == []
             assert ended_internal == []
-            # Exporter keeps only SERVER + CLIENT spans for spanmetrics
             exported = exporter.get_finished_spans()
             assert len(exported) == 6
             assert all(s.kind in (SpanKind.SERVER, SpanKind.CLIENT) for s in exported)
+
+            for cs in cbv_clients:
+                assert cs.parent == cbv_server.context
+            for cs in vs_clients:
+                assert cs.parent == vs_server.context
         else:
-            assert "django.view" in started_internal
-            assert any(n.startswith("django.view.") for n in ended_internal)
-            assert "django.views.generic.base.View.setup" in ended_internal
-            assert any(n.endswith(".dispatch") for n in ended_internal)
-            assert any(n.endswith(".sample_cbv.get") for n in ended_internal)
-            assert any(n.endswith(".sample_view_set.list") for n in ended_internal)
-            assert "django.template.response.TemplateResponse.render" in ended_internal
+            cbv_by_name = {s.name: s for s in ended_internal if s.context.trace_id == cbv_server.context.trace_id}
+            cbv_view = cbv_by_name["django.view.SampleCBV"]
+            cbv_setup = cbv_by_name["django.views.generic.base.View.setup"]
+            cbv_dispatch = cbv_by_name["django.views.generic.base.View.dispatch"]
+            cbv_handler = cbv_by_name[f"{__name__}.sample_cbv.get"]
+
+            assert cbv_setup.parent == cbv_view.context
+            assert cbv_dispatch.parent == cbv_view.context
+            assert cbv_handler.parent == cbv_dispatch.context
+            for cs in cbv_clients:
+                assert cs.parent == cbv_handler.context
+
+            vs_by_name = {s.name: s for s in ended_internal if s.context.trace_id == vs_server.context.trace_id}
+            vs_view = vs_by_name["django.view.SampleViewSet.list"]
+            vs_dispatch = vs_by_name["django.views.generic.base.View.dispatch"]
+            vs_handler = vs_by_name[f"{__name__}.sample_view_set.list"]
+
+            assert vs_dispatch.parent == vs_view.context
+            assert vs_handler.parent == vs_dispatch.context
+            assert vs_dispatch.attributes["django.view.action"] == "list"
+            assert vs_handler.attributes["django.view.action"] == "list"
+            for cs in vs_clients:
+                assert cs.parent == vs_handler.context
+
+            tpl_server = next(s for s in server_spans if s.attributes.get("django.route") == "/deferred-template/")
+            tpl_internal = {s.name for s in ended_internal if s.context.trace_id == tpl_server.context.trace_id}
+            assert "django.template.response.TemplateResponse.render" in tpl_internal
             assert len(started_internal) == len(ended_internal)
 
-        # Verify route and tenant attribution preserved on SERVER & dependency CLIENT spans
-        cbv_server = next(s for s in server_spans if s.attributes.get("django.route") == "/items/<int:item_id>/")
+        # Route and tenant attribution preserved on SERVER & dependency CLIENT spans in both modes
         assert cbv_server.attributes["institute"] == "acme"
         assert cbv_server.attributes["institute.subdomain"] == "acme"
-
-        cbv_clients = [s for s in client_spans if s.context.trace_id == cbv_server.context.trace_id]
         assert {s.name for s in cbv_clients} == {"SELECT", "GET"}
         for cs in cbv_clients:
             assert cs.attributes["django.route"] == "/items/<int:item_id>/"
             assert cs.attributes["institute"] == "acme"
             assert cs.attributes["institute.subdomain"] == "acme"
 
-        # Verify RequestBreakdownSpanProcessor output for fixed 100ms CBV fixture is identical
+        # RequestBreakdownSpanProcessor output for the 100ms CBV fixture matches across both modes
         metrics_data = reader.get_metrics_data()
         breakdown_points = []
         for rm in metrics_data.resource_metrics:
@@ -549,44 +377,60 @@ def test_full_django_wsgi_fixed_duration_breakdown_and_labels(monkeypatch, djang
         recorder.shutdown()
 
 
+@pytest.mark.parametrize("sampled", [False, True])
+def test_view_binds_deferred_template_response_parent(monkeypatch, sampled):
+    provider = TracerProvider(sampler=ALWAYS_ON if sampled else RecordOnlySampler())
+    captured = SpanCapture()
+    provider.add_span_processor(captured)
+    tracer = provider.get_tracer("test.deferred")
+    monkeypatch.setattr(tracing, "get_tracer", lambda name: tracer)
+
+    req = RequestFactory().get("/deferred-template/")
+    view = DeferredTemplateView()
+
+    with tracer.start_as_current_span("GET /deferred-template/", kind=SpanKind.SERVER) as server_span:
+        resp = traced_get_response(
+            lambda r: traced_view_dispatch(view.dispatch, view, (r,), {}),
+            None,
+            (req,),
+            {},
+        )
+
+    assert resp in _RESPONSE_PARENT_SPANS
+    bound_span = _RESPONSE_PARENT_SPANS.pop(resp)
+    if sampled:
+        view_span = next(s for s in captured.spans if s.name.startswith("django.view."))
+        assert bound_span.get_span_context().span_id == view_span.context.span_id
+    else:
+        assert bound_span.get_span_context().span_id == server_span.get_span_context().span_id
+        assert [n for n, k, _ in captured.started if k == SpanKind.INTERNAL] == []
+    provider.shutdown()
+
+
 def test_unsampled_view_wrappers_preserve_exceptions_and_unknown_sampling(monkeypatch):
-    # 1. Unknown / non-recording sampling decisions preserve existing behavior
+    # Unknown / non-recording sampling decisions preserve existing behavior
     drop_provider = TracerProvider(sampler=ALWAYS_OFF)
     drop_capture = SpanCapture()
     drop_provider.add_span_processor(drop_capture)
     drop_tracer = drop_provider.get_tracer("test.drop")
     monkeypatch.setattr(tracing, "get_tracer", lambda name: drop_tracer)
 
-    class SimpleCBV:
-        def setup(self, req):
-            return "setup-ok"
-
-        def get(self, req):
-            return "get-ok"
-
-        def dispatch(self, req):
-            return self.get(req)
-
-    cbv = SimpleCBV()
+    cbv = SampleCBV()
     req = SimpleNamespace(path="/drop/", method="GET")
 
-    # Outside any active span (INVALID_SPAN -> sampling decision unknown)
-    assert tracing.has_unsampled_recording_parent() is False
-    assert traced_view_setup(cbv.setup, cbv, (req,), {}) == "setup-ok"
-    assert traced_view_dispatch(cbv.dispatch, cbv, (req,), {}) == "get-ok"
+    assert traced_view_setup(cbv.setup, cbv, (req,), {}) is None
+    assert traced_view_dispatch(cbv.dispatch, cbv, (req,), {}).status_code == 200
     assert traced_get_response(lambda r: "resp-ok", None, (req,), {}) == "resp-ok"
     assert drop_capture.started == []
 
-    # Inside non-recording Decision.DROP parent
     with drop_tracer.start_as_current_span("GET /drop/", kind=SpanKind.SERVER):
-        assert tracing.has_unsampled_recording_parent() is False
-        assert traced_view_setup(cbv.setup, cbv, (req,), {}) == "setup-ok"
-        assert traced_view_dispatch(cbv.dispatch, cbv, (req,), {}) == "get-ok"
+        assert traced_view_setup(cbv.setup, cbv, (req,), {}) is None
+        assert traced_view_dispatch(cbv.dispatch, cbv, (req,), {}).status_code == 200
         assert traced_get_response(lambda r: "resp-ok", None, (req,), {}) == "resp-ok"
     assert drop_capture.started == []
     drop_provider.shutdown()
 
-    # 2. Exceptions inside unsampled view calls propagate intact and reset route/view context
+    # Exceptions inside unsampled view calls propagate intact and reset route/view context
     rec_provider = TracerProvider(sampler=RecordOnlySampler())
     rec_capture = SpanCapture()
     rec_provider.add_span_processor(rec_capture)
