@@ -180,13 +180,8 @@ def init(
         # Create TracerProvider
         provider = TracerProvider(resource=resource, sampler=sampler)
 
-        # Enrich spans with the in-flight Django http.route and global tags
-        static_span_attrs = {
-            "project_name": config.project_name,
-            "cluster_name": config.cluster_name,
-        }
-        if config.tags:
-            static_span_attrs.update(config.tags)
+        # Enrich spans with configured global tags; project_name and cluster_name live on Resource.
+        static_span_attrs = dict(config.tags) if config.tags else {}
 
         try:
             provider.add_span_processor(

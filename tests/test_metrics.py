@@ -131,9 +131,11 @@ def test_span_attributes_contract_for_spanmetrics():
     span = server_spans[0]
     attrs = span.attributes
 
-    # Check contract fields
-    assert attrs["project_name"] == "my-app"
-    assert attrs["cluster_name"] == "cluster-xyz"
+    # Check contract fields: project_name and cluster_name live on Resource (not per-span attrs)
+    assert "project_name" not in attrs
+    assert "cluster_name" not in attrs
+    assert span.resource.attributes["project_name"] == "my-app"
+    assert span.resource.attributes["cluster_name"] == "cluster-xyz"
     assert attrs.get("http.route_template") == "/api/test/ok/"
     assert attrs.get("http.status_code") == 200
     assert attrs.get("http.method") == "GET"

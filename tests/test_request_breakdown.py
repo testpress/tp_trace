@@ -448,3 +448,128 @@ def test_breakdown_classifies_dependencies_without_request_thread_normalization(
         provider.shutdown()
         recorder.shutdown()
         set_metrics_recorder(None)
+
+
+def test_spans_omit_project_and_cluster_attrs_and_breakdown_reads_resource():
+    """Verify project_name/cluster_name are kept on Resource only and breakdown preserves labels & precedence."""
+    import tp_trace
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    tp_trace._reset_for_testing()
+    exporter = InMemorySpanExporter()
+    metric_reader = InMemoryMetricReader()
+    cfg = SDKConfig(project_name="cfg-proj", cluster_name="cfg-cluster")
+    recorder = create_red_metrics_recorder(config=cfg, metric_readers=[metric_reader])
+    set_metrics_recorder(recorder)
+
+    provider = tp_trace.init(
+        project_name="cfg-proj",
+        cluster_name="cfg-cluster",
+        exporter=exporter,
+        export_batch=False,
+        auto_patch=False,
+        metrics_enabled=False,
+    )
+    # Attach test recorder so breakdown processor records into our InMemoryMetricReader
+    set_metrics_recorder(recorder)
+
+    try:
+        tracer = provider.get_tracer("test.resource.labels")
+        with tracer.start_as_current_span(
+            "GET /items/",
+            kind=SpanKind.SERVER,
+            attributes={"normalized.service": "django", "normalized.operation": "GET /items/"},
+        ):
+            with tracer.start_as_current_span(
+                "SELECT",
+                kind=SpanKind.CLIENT,
+                attributes={"db.system": "postgresql", "db.instance": "default"},
+            ):
+                pass
+
+        finished = exporter.get_finished_spans()
+        assert len(finished) == 2
+        for sp in finished:
+            assert "project_name" not in sp.attributes
+            assert "cluster_name" not in sp.attributes
+            assert sp.resource.attributes["project_name"] == "cfg-proj"
+            assert sp.resource.attributes["cluster_name"] == "cfg-cluster"
+
+        metrics_data = metric_reader.get_metrics_data()
+        breakdown_points = [
+            dp
+            for rm in metrics_data.resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+            if m.name == "apm_request_time_breakdown_milliseconds_total"
+            for dp in m.data.data_points
+        ]
+        assert breakdown_points
+        assert all(dp.attributes["project_name"] == "cfg-proj" for dp in breakdown_points)
+        assert all(dp.attributes["cluster_name"] == "cfg-cluster" for dp in breakdown_points)
+    finally:
+        provider.shutdown()
+        recorder.shutdown()
+        set_metrics_recorder(None)
+        tp_trace._reset_for_testing()
+
+    # Precedence: span attrs (if explicitly provided) > span.resource.attributes > SDKConfig fallback
+    reader2 = InMemoryMetricReader()
+    cfg2 = SDKConfig(project_name="fallback-proj", cluster_name="fallback-cluster")
+    rec2 = create_red_metrics_recorder(config=cfg2, metric_readers=[reader2])
+    set_metrics_recorder(rec2)
+    proc2 = RequestBreakdownSpanProcessor(max_intervals_per_request=1)
+    p_res = TracerProvider(resource=Resource.create({"project_name": "res-proj", "cluster_name": "res-cluster"}))
+    p_res.add_span_processor(proc2)
+    t_res = p_res.get_tracer("test.res")
+
+    try:
+        with t_res.start_as_current_span(
+            "GET /res/",
+            kind=SpanKind.SERVER,
+            attributes={"normalized.service": "django", "normalized.operation": "GET /res/"},
+        ):
+            with t_res.start_as_current_span("q1", kind=SpanKind.CLIENT, attributes={"db.system": "redis"}):
+                pass
+            with t_res.start_as_current_span("q2", kind=SpanKind.CLIENT, attributes={"db.system": "redis"}):
+                pass
+
+        with t_res.start_as_current_span(
+            "GET /span-override/",
+            kind=SpanKind.SERVER,
+            attributes={
+                "normalized.service": "django",
+                "normalized.operation": "GET /span-override/",
+                "project_name": "span-proj",
+                "cluster_name": "span-cluster",
+            },
+        ):
+            pass
+
+        md2 = reader2.get_metrics_data()
+        bd_pairs = {
+            (dp.attributes["project_name"], dp.attributes["cluster_name"])
+            for rm in md2.resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+            if m.name == "apm_request_time_breakdown_milliseconds_total"
+            for dp in m.data.data_points
+        }
+        assert ("res-proj", "res-cluster") in bd_pairs
+        assert ("span-proj", "span-cluster") in bd_pairs
+
+        dropped_pairs = {
+            (dp.attributes["project_name"], dp.attributes["cluster_name"])
+            for rm in md2.resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+            if m.name == "apm_request_time_breakdown_dropped_total"
+            for dp in m.data.data_points
+        }
+        assert dropped_pairs == {("res-proj", "res-cluster")}
+    finally:
+        p_res.shutdown()
+        rec2.shutdown()
+        set_metrics_recorder(None)

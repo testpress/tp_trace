@@ -173,9 +173,10 @@ class RouteEnrichingSpanProcessor(SpanProcessor):
 
     def on_start(self, span: Span, parent_context: Optional[Context] = None) -> None:
         try:
-            for k, v in self.static_attributes.items():
-                if v is not None:
-                    span.set_attribute(k, v)
+            if self.static_attributes:
+                for k, v in self.static_attributes.items():
+                    if v is not None:
+                        span.set_attribute(k, v)
 
             # Propagate in-flight dynamic tags (e.g. institute, institute.subdomain) to all child spans
             tags = current_tags.get()

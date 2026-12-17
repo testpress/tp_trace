@@ -2,7 +2,7 @@
 
 import logging
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
 from opentelemetry.trace import SpanKind, get_current_span
@@ -167,6 +167,8 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
         if norm_svc != "django" or norm_op.startswith("django.command."):
             return
 
+        project_name, cluster_name = _extract_resource_labels(span, attrs)
+
         if bucket.dropped_intervals > 0:
             logger.debug(
                 "tp_trace: request %s dropped %d client intervals beyond cap (%d)",
@@ -180,8 +182,8 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
                 reason="interval_cap",
                 count=bucket.dropped_intervals,
                 normalized_service=norm_svc,
-                project_name=attrs.get("project_name"),
-                cluster_name=attrs.get("cluster_name"),
+                project_name=project_name,
+                cluster_name=cluster_name,
             )
 
         start_ns = getattr(span, "start_time", None)
@@ -197,8 +199,8 @@ class RequestBreakdownSpanProcessor(SpanProcessor):
 
         record_request_time_breakdown(
             breakdown=breakdown,
-            project_name=attrs.get("project_name"),
-            cluster_name=attrs.get("cluster_name"),
+            project_name=project_name,
+            cluster_name=cluster_name,
         )
 
     def _find_nearest_server_bucket_locked(self, span_id: int, direct_parent_id: int) -> Optional[_RequestBucket]:
@@ -345,3 +347,23 @@ def _normalize_dependency_service(attrs: Dict[str, Any]) -> str:
     if svc_str == "aws-api":
         return "aws-s3"
     return svc_str
+
+
+def _extract_resource_labels(
+    span: ReadableSpan,
+    attrs: Mapping[str, Any],
+) -> Tuple[Optional[Any], Optional[Any]]:
+    """Resolve project_name and cluster_name from span attributes or Resource."""
+    project_name = attrs.get("project_name")
+    cluster_name = attrs.get("cluster_name")
+    if project_name is not None and cluster_name is not None:
+        return project_name, cluster_name
+
+    resource = getattr(span, "resource", None)
+    res_attrs = getattr(resource, "attributes", None) if resource is not None else None
+    if res_attrs is not None:
+        if project_name is None:
+            project_name = res_attrs.get("project_name")
+        if cluster_name is None:
+            cluster_name = res_attrs.get("cluster_name")
+    return project_name, cluster_name
