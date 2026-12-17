@@ -292,7 +292,7 @@ def test_sampler_preserves_attributes_and_trace_state_on_unsampled_and_local_par
                 trace_id=0x11111111111111111111111111111111,
                 span_id=0x2222222222222222,
                 is_remote=True,
-                trace_flags=TraceFlags.DEFAULT,
+                trace_flags=TraceFlags(TraceFlags.DEFAULT),
                 trace_state=state,
             )
         )
@@ -319,7 +319,7 @@ def test_sampler_preserves_attributes_and_trace_state_on_unsampled_and_local_par
                 trace_id=0x11111111111111111111111111111111,
                 span_id=0x2222222222222222,
                 is_remote=False,
-                trace_flags=TraceFlags.DEFAULT,
+                trace_flags=TraceFlags(TraceFlags.DEFAULT),
                 trace_state=state,
             )
         )
@@ -334,3 +334,96 @@ def test_sampler_preserves_attributes_and_trace_state_on_unsampled_and_local_par
     assert res_rec.attributes == {"child": "true"}
     assert res_rec.trace_state == state
 
+
+
+def test_sampler_fast_path_without_rules_matches_slow_path_and_skips_url_parsing(monkeypatch):
+    """Verify fast path skips URL parsing/fnmatch and matches slow-path decisions across parent contexts."""
+    from opentelemetry.trace import (
+        NonRecordingSpan,
+        SpanContext,
+        TraceFlags,
+        TraceState,
+        set_span_in_context,
+    )
+    import tp_trace.sampler as sampler_mod
+
+    monkeypatch.setattr(sampler_mod, "urlparse", lambda *a, **k: (_ for _ in ()).throw(AssertionError("urlparse called")))
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        sampler_mod,
+        "fnmatch",
+        SimpleNamespace(fnmatch=lambda *a, **k: (_ for _ in ()).throw(AssertionError("fnmatch called"))),
+    )
+
+    attrs = {"http.route": "/api/v2/settings/", "url.full": "https://example.com/api/v2/settings/?a=1"}
+    state = TraceState([("k", "v")])
+
+    for rate in (0.0, 0.5, 1.0):
+        fast = create_tp_trace_sampler(global_sample_rate=rate)
+        # Slow path with non-matching rule/ignore exercises full path without matching
+        for trace_id in (0x11111111111111111111111111111111, 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF):
+            for parent_ctx in (
+                None,
+                set_span_in_context(
+                    NonRecordingSpan(
+                        SpanContext(
+                            trace_id=trace_id,
+                            span_id=0x1111111111111111,
+                            is_remote=True,
+                            trace_flags=TraceFlags(TraceFlags.SAMPLED),
+                            trace_state=state,
+                        )
+                    )
+                ),
+                set_span_in_context(
+                    NonRecordingSpan(
+                        SpanContext(
+                            trace_id=trace_id,
+                            span_id=0x1111111111111111,
+                            is_remote=True,
+                            trace_flags=TraceFlags(TraceFlags.DEFAULT),
+                            trace_state=state,
+                        )
+                    )
+                ),
+            ):
+                res = fast.should_sample(
+                    parent_context=parent_ctx,
+                    trace_id=trace_id,
+                    name="GET /api/v2/settings/",
+                    attributes=attrs,
+                )
+                assert res.decision in (Decision.RECORD_AND_SAMPLE, Decision.RECORD_ONLY)
+
+    # Restore urlparse/fnmatch and confirm exact parity with non-matching rules
+    monkeypatch.undo()
+    for rate in (0.0, 0.5, 1.0):
+        fast = create_tp_trace_sampler(global_sample_rate=rate)
+        with_rules = create_tp_trace_sampler(
+            global_sample_rate=rate,
+            ignore_endpoints=["/never-matches/*"],
+            endpoint_sample_rules={"/other-never-matches/*": 1.0},
+        )
+        for trace_id in (0x00000000000000000000000000000001, 0x80000000000000000000000000000001, 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF):
+            for is_remote, flags in ((False, TraceFlags(TraceFlags.DEFAULT)), (True, TraceFlags(TraceFlags.SAMPLED)), (True, TraceFlags(TraceFlags.DEFAULT))):
+                ctx = (
+                    None
+                    if not is_remote
+                    else set_span_in_context(
+                        NonRecordingSpan(
+                            SpanContext(
+                                trace_id=trace_id,
+                                span_id=0x2222222222222222,
+                                is_remote=True,
+                                trace_flags=flags,
+                                trace_state=state,
+                            )
+                        )
+                    )
+                )
+                r_fast = fast.should_sample(ctx, trace_id, "GET /api/v2/settings/", attributes=attrs)
+                r_rules = with_rules.should_sample(ctx, trace_id, "GET /api/v2/settings/", attributes=attrs)
+                assert r_fast.decision == r_rules.decision
+                assert r_fast.attributes == r_rules.attributes
+                assert r_fast.trace_state == r_rules.trace_state

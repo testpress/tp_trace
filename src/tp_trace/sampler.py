@@ -55,6 +55,22 @@ class TpTraceRuleBasedSampler(Sampler):
         links: Optional[Sequence[Link]] = None,
         trace_state: Optional[TraceState] = None,
     ) -> SamplingResult:
+        if not self.ignore_endpoints and not self._rule_ratio_samplers:
+            res = self._global_ratio_sampler.should_sample(
+                parent_context=parent_context,
+                trace_id=trace_id,
+                name=name,
+                kind=kind,
+                attributes=attributes,
+                links=links,
+                trace_state=trace_state,
+            )
+            if res.decision == Decision.DROP:
+                return SamplingResult(
+                    Decision.RECORD_ONLY, attributes=attributes or res.attributes, trace_state=res.trace_state
+                )
+            return res
+
         attr_dict = dict(attributes) if attributes else {}
 
         # Extract candidate target request paths from OpenTelemetry attribute conventions and span name
@@ -184,6 +200,18 @@ class RemoteParentAwareSampler(Sampler):
         links: Optional[Sequence[Link]] = None,
         trace_state: Optional[TraceState] = None,
     ) -> SamplingResult:
+        if not self.root_sampler.ignore_endpoints and not self.root_sampler._rule_ratio_samplers:
+            effective_trace_state = trace_state
+            if effective_trace_state is None and parent_context is not None:
+                parent_span = get_current_span(parent_context)
+                if parent_span is not None:
+                    effective_trace_state = parent_span.get_span_context().trace_state
+            return SamplingResult(
+                Decision.RECORD_AND_SAMPLE if self.default_sampled else Decision.RECORD_ONLY,
+                attributes=attributes,
+                trace_state=effective_trace_state,
+            )
+
         res = self.root_sampler.should_sample(
             parent_context=parent_context,
             trace_id=trace_id,
