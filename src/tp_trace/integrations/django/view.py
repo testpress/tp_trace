@@ -5,7 +5,8 @@ import re
 import weakref
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional, Tuple
+from types import MappingProxyType
+from typing import Any, Callable, Mapping, Optional, Tuple
 
 from opentelemetry.trace import SpanKind, get_current_span
 
@@ -27,12 +28,14 @@ from .request import _request_method, _resolve_request_route_and_view
 _in_view_dispatch: ContextVar[bool] = ContextVar("in_view_dispatch", default=False)
 _RESPONSE_PARENT_SPANS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
-_VIEW_SETUP_ATTRS = {
-    "span.type": "web",
-    "component": "django",
-    "django.view.method": "setup",
-    "resource.name": "django.views.generic.base.View.setup",
-}
+_VIEW_SETUP_ATTRS: Mapping[str, Any] = MappingProxyType(
+    {
+        "span.type": "web",
+        "component": "django",
+        "django.view.method": "setup",
+        "resource.name": "django.views.generic.base.View.setup",
+    }
+)
 
 
 def traced_get_response(wrapped: Callable, instance: Any, args: Any, kwargs: Any) -> Any:
@@ -282,13 +285,57 @@ class _DispatchPlan:
     """
 
     span_name: str
-    attrs: Dict[str, Any]
+    attrs: Mapping[str, Any]
     action: Optional[str]
     handler: Optional[Callable]
     handler_method: Optional[str] = None
     method: Optional[str] = None
     handler_span_name: Optional[str] = None
-    handler_attrs: Optional[Dict[str, Any]] = None
+    handler_attrs: Optional[Mapping[str, Any]] = None
+
+
+@functools.lru_cache(maxsize=512)
+def _get_dispatch_metadata(view_cls: str, full_view_name: str, dispatch_cls: str) -> Tuple[str, Mapping[str, Any]]:
+    dispatch_span_name = f"{dispatch_cls}.dispatch"
+    dispatch_attrs = MappingProxyType(
+        {
+            "span.type": "web",
+            "component": "django",
+            "django.view.class": full_view_name,
+            "django.view.name": view_cls,
+            "django.view.method": "dispatch",
+            "resource.name": dispatch_span_name,
+        }
+    )
+    return dispatch_span_name, dispatch_attrs
+
+
+@functools.lru_cache(maxsize=512)
+def _get_handler_metadata(
+    view_module: str,
+    view_cls: str,
+    full_view_name: str,
+    handler_method: str,
+    action_str: Optional[str],
+) -> Tuple[str, Mapping[str, Any]]:
+    try:
+        snake_cls = _to_snake_case(view_cls)
+    except Exception:
+        snake_cls = view_cls
+    handler_span_name = (
+        f"{view_module}.{snake_cls}.{handler_method}" if view_module else f"{snake_cls}.{handler_method}"
+    )
+    attrs = {
+        "span.type": "web",
+        "component": "django",
+        "django.view.class": full_view_name,
+        "django.view.name": view_cls,
+        "django.view.method": handler_method,
+        "resource.name": handler_span_name,
+    }
+    if action_str:
+        attrs["django.view.action"] = action_str
+    return handler_span_name, MappingProxyType(attrs)
 
 
 def _resolve_dispatch_target(
@@ -350,36 +397,15 @@ def _build_dispatch_plan(instance: Any, wrapped: Callable, args: Any, kwargs: An
     except Exception:
         dispatch_cls = full_view_name
 
-    dispatch_span_name = f"{dispatch_cls}.dispatch"
-    dispatch_attrs = {
-        "span.type": "web",
-        "component": "django",
-        "django.view.class": full_view_name,
-        "django.view.name": view_cls,
-        "django.view.method": "dispatch",
-        "resource.name": dispatch_span_name,
-    }
+    dispatch_span_name, dispatch_attrs = _get_dispatch_metadata(view_cls, full_view_name, dispatch_cls)
 
     if handler is None or handler_method is None:
         return _DispatchPlan(span_name=dispatch_span_name, attrs=dispatch_attrs, action=action, handler=None)
 
-    try:
-        snake_cls = _to_snake_case(view_cls)
-    except Exception:
-        snake_cls = view_cls
-    handler_span_name = (
-        f"{view_module}.{snake_cls}.{handler_method}" if view_module else f"{snake_cls}.{handler_method}"
+    action_str = str(action) if action else None
+    handler_span_name, handler_attrs = _get_handler_metadata(
+        view_module, view_cls, full_view_name, handler_method, action_str
     )
-    handler_attrs = {
-        "span.type": "web",
-        "component": "django",
-        "django.view.class": full_view_name,
-        "django.view.name": view_cls,
-        "django.view.method": handler_method,
-        "resource.name": handler_span_name,
-    }
-    if action:
-        handler_attrs["django.view.action"] = str(action)
 
     return _DispatchPlan(
         span_name=dispatch_span_name,

@@ -1432,3 +1432,70 @@ def test_route_and_tenant_context_reach_middleware_and_upstream_spans():
         assert sp.attributes.get("django.route") == "/api/products/<int:id>/"
         assert sp.attributes.get("institute.subdomain") == "hari"
         assert sp.attributes.get("institute") == "hari"
+
+
+def test_constant_view_attributes_cannot_mutate_or_leak_across_requests():
+    """Shared constant view defaults are immutable and never leak request-specific tags or routes."""
+    from types import MappingProxyType
+    from django.urls import clear_url_caches
+    from django.views import View
+    from tp_trace.integrations.django.view import _VIEW_SETUP_ATTRS, _build_dispatch_plan
+
+    assert isinstance(_VIEW_SETUP_ATTRS, MappingProxyType)
+    with pytest.raises(TypeError):
+        _VIEW_SETUP_ATTRS["http.route"] = "/leaked/"
+
+    class SampleCBV(View):
+        def get(self, request, item_id=None):
+            return HttpResponse("ok")
+
+    inst = SampleCBV()
+    req = RequestFactory().get("/first/")
+    plan = _build_dispatch_plan(inst, SampleCBV.dispatch, (req,), {})
+    assert isinstance(plan.attrs, MappingProxyType)
+    assert isinstance(plan.handler_attrs, MappingProxyType)
+    with pytest.raises(TypeError):
+        plan.attrs["http.route"] = "/leaked/"
+    with pytest.raises(TypeError):
+        plan.handler_attrs["custom"] = "leak"
+
+    from tp_trace.config import SDKConfig
+    from tp_trace.config_access import set_config
+
+    exporter = InMemorySpanExporter()
+    tp_trace.init(project_name="view-attrs-isolation", exporter=exporter, export_batch=False)
+    orig_urlpatterns = list(urlpatterns)
+    try:
+        view_fn = SampleCBV.as_view()
+        urlpatterns.append(path("cbv-a/<int:item_id>/", view_fn, name="sample-cbv-a"))
+        urlpatterns.append(path("cbv-b/<int:item_id>/", view_fn, name="sample-cbv-b"))
+        clear_url_caches()
+        from django.core.handlers.wsgi import WSGIHandler
+
+        handler = WSGIHandler()
+        handler.load_middleware()
+
+        set_config(SDKConfig(project_name="view-attrs-isolation", tags={"req_tag": "v1"}))
+        req1 = RequestFactory().get("/cbv-a/1/")
+        req1.institute = type("Inst", (), {"subdomain": "tenant-a"})()
+        assert handler.get_response(req1).status_code == 200
+
+        # Second request with different route, no institute, and cleared config tags
+        set_config(SDKConfig(project_name="view-attrs-isolation"))
+        req2 = RequestFactory().get("/cbv-b/2/")
+        assert handler.get_response(req2).status_code == 200
+    finally:
+        urlpatterns[:] = orig_urlpatterns
+        clear_url_caches()
+
+    dispatch_spans = [s for s in exporter.get_finished_spans() if s.name.endswith(".dispatch")]
+    assert len(dispatch_spans) == 2
+    assert dispatch_spans[0].attributes.get("institute.subdomain") == "tenant-a"
+    assert dispatch_spans[0].attributes.get("req_tag") == "v1"
+    assert dispatch_spans[0].attributes.get("http.route") == "/cbv-a/<int:item_id>/"
+    assert dispatch_spans[1].attributes.get("http.route") == "/cbv-b/<int:item_id>/"
+    assert "institute.subdomain" not in dispatch_spans[1].attributes
+    assert "req_tag" not in dispatch_spans[1].attributes
+    assert "http.route" not in plan.attrs
+    assert "institute.subdomain" not in plan.attrs
+    assert "req_tag" not in plan.attrs

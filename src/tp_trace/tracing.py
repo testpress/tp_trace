@@ -4,7 +4,7 @@ import contextlib
 import contextvars
 import logging
 import sys
-from typing import Any, Dict, FrozenSet, Iterator, Optional, Tuple
+from typing import Any, FrozenSet, Iterator, Mapping, Optional, Tuple
 
 from opentelemetry.trace import (
     INVALID_SPAN,
@@ -48,28 +48,32 @@ def has_unsampled_recording_parent(saved_parent: Optional[Span] = None) -> bool:
 
 
 def _with_request_route(
-    attributes: Optional[Dict[str, Any]],
+    attributes: Optional[Mapping[str, Any]],
     kind: Optional[SpanKind] = None,
-) -> Optional[Dict[str, Any]]:
+) -> Optional[Mapping[str, Any]]:
     """Merge the in-flight Django request route into span attributes.
 
     Lets per-endpoint spanmetrics series (``http_route`` label) be emitted
     for child spans even though the SERVER span only learns its normalized
     route after the handler returns. Never overwrites explicit attributes.
     """
+    if kind in (SpanKind.CLIENT, SpanKind.INTERNAL):
+        return attributes
     route = get_current_route()
     if not route or route == "__unmatched__":
         return attributes
-    attrs = dict(attributes) if attributes else {}
-    if (
-        kind in (SpanKind.CLIENT, SpanKind.INTERNAL)
-        or "db.system" in attrs
-        or "db.name" in attrs
-        or attrs.get("normalized.service") in ("redis", "postgres", "pgbouncer")
-    ):
-        return attributes
-    if "http.route" not in attrs:
-        attrs["http.route"] = route
+    if attributes:
+        if (
+            "http.route" in attributes
+            or "db.system" in attributes
+            or "db.name" in attributes
+            or attributes.get("normalized.service") in ("redis", "postgres", "pgbouncer")
+        ):
+            return attributes
+        attrs = dict(attributes)
+    else:
+        attrs = {}
+    attrs["http.route"] = route
     return attrs
 
 
@@ -77,7 +81,7 @@ def _with_request_route(
 def _span_lifecycle(
     name: str,
     kind: SpanKind,
-    attributes: Optional[Dict[str, Any]],
+    attributes: Optional[Mapping[str, Any]],
     tracer_name: str,
     context: Optional[Context],
 ) -> Iterator[Any]:
@@ -123,7 +127,7 @@ def _span_lifecycle(
 def traced_span(
     name: str,
     kind: SpanKind = SpanKind.INTERNAL,
-    attributes: Optional[Dict[str, Any]] = None,
+    attributes: Optional[Mapping[str, Any]] = None,
     tracer_name: str = "tp_trace",
     context: Optional[Context] = None,
 ) -> Iterator[Span]:
