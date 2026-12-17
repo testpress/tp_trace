@@ -96,7 +96,7 @@ class DjangoIntegration(BaseIntegration):
     def _apply_patch(self) -> None:
 
         try:
-            import django  # noqa: F401
+            import django
             from django.core.handlers.base import BaseHandler  # noqa: F401
             from django.template.base import Template  # noqa: F401
         except ImportError:

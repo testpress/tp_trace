@@ -625,21 +625,6 @@ def test_extract_operation_fallback():
     assert extract_operation("INSERT into t values(1)") == "INSERT"
 
 
-def test_extract_query_summary():
-    """Verify query summary extracts operation and target table correctly."""
-    from tp_trace.integrations.postgres.cursor import extract_query_summary
-
-    assert extract_query_summary("") == "QUERY"
-    assert extract_query_summary(None) == "QUERY"
-    assert extract_query_summary("SELECT * FROM products WHERE id = ?") == "SELECT products"
-    assert extract_query_summary('SELECT "api_product"."id" FROM "api_product"') == "SELECT api_product"
-    assert extract_query_summary('INSERT INTO "api_order" ("id") VALUES (?)') == "INSERT api_order"
-    assert extract_query_summary('UPDATE "api_product" SET "stock" = ?') == "UPDATE api_product"
-    assert extract_query_summary('DELETE FROM "api_cart"') == "DELETE api_cart"
-    assert extract_query_summary("BEGIN") == "BEGIN"
-    assert extract_query_summary("COMMIT") == "COMMIT"
-
-
 def test_db_span_carries_alias_and_physical_db_name():
     """A single CLIENT span carries both the Django connection alias and the
     physical database it resolved to, which is how primary/replica routing is
@@ -922,7 +907,6 @@ def test_no_duplicate_spans_when_cursorwrapper_and_execute_wrappers_coexist():
         wrapper_instance,
         ("SELECT * FROM users WHERE active = 1", None),
         {},
-        "execute",
     )
 
     spans = exporter.get_finished_spans()

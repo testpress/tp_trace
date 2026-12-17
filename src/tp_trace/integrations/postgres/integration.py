@@ -153,28 +153,12 @@ class PostgresIntegration(BaseIntegration):
         try:
             import django.db.backends.utils
 
-            self.wrap(
-                "django.db.backends.utils.CursorWrapper",
-                "execute",
-                lambda w, i, a, k: traced_django_cursor_exec(w, i, a, k, "execute"),
-            )
-            self.wrap(
-                "django.db.backends.utils.CursorWrapper",
-                "executemany",
-                lambda w, i, a, k: traced_django_cursor_exec(w, i, a, k, "executemany"),
-            )
+            self.wrap("django.db.backends.utils.CursorWrapper", "execute", traced_django_cursor_exec)
+            self.wrap("django.db.backends.utils.CursorWrapper", "executemany", traced_django_cursor_exec)
 
             if hasattr(django.db.backends.utils, "CursorDebugWrapper"):
-                self.wrap(
-                    "django.db.backends.utils.CursorDebugWrapper",
-                    "execute",
-                    lambda w, i, a, k: traced_django_cursor_exec(w, i, a, k, "execute"),
-                )
-                self.wrap(
-                    "django.db.backends.utils.CursorDebugWrapper",
-                    "executemany",
-                    lambda w, i, a, k: traced_django_cursor_exec(w, i, a, k, "executemany"),
-                )
+                self.wrap("django.db.backends.utils.CursorDebugWrapper", "execute", traced_django_cursor_exec)
+                self.wrap("django.db.backends.utils.CursorDebugWrapper", "executemany", traced_django_cursor_exec)
         except Exception as exc:
             logger.debug("Django db backends utils patch skipped: %s", exc)
 

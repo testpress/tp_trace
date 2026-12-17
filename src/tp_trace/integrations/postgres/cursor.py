@@ -37,8 +37,6 @@ _KNOWN_SQL_OPS = (
     "EXPLAIN",
 )
 
-_TABLE_RE = re.compile(r'\b(?:FROM|INTO|UPDATE|TABLE)\s+["`]?([a-zA-Z0-9_]+)["`]?', re.IGNORECASE)
-
 
 def _coerce_sql_text(sql: Any) -> str:
     if sql is None:
@@ -70,27 +68,11 @@ def extract_operation(sql: Optional[str]) -> str:
     return "QUERY"
 
 
-def extract_query_summary(sql: Optional[str]) -> str:
-    """Extract a concise query summary (e.g. 'SELECT api_product', 'UPDATE api_product')."""
-    if not sql:
-        return "QUERY"
-    cleaned = _coerce_sql_text(sql).strip()
-    op = extract_operation(cleaned)
-    match = _TABLE_RE.search(cleaned)
-    if match:
-        table = match.group(1).replace('"', "").replace("`", "")
-        return f"{op} {table}"
-    words = cleaned.split()
-    if len(words) >= 2 and words[0].upper() in _KNOWN_SQL_OPS:
-        return f"{words[0].upper()} {words[1]}"
-    return op
-
-
-def _extract_django_db_meta(instance_or_conn: Any) -> Tuple[str, str, str, str, int, Optional[str], str, str]:
+def _extract_django_db_meta(instance_or_conn: Any) -> Tuple[str, str, str, str, int, Optional[str], str]:
     """Extract connection parameters and role from Django's db connection or CursorWrapper.
 
     Returns:
-        (db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role, peer_service)
+        (db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role)
     """
     # Check if this is a CursorWrapper (has .db) or a Connection object directly
     if hasattr(instance_or_conn, "db") and getattr(instance_or_conn, "db", None) is not None:
@@ -131,9 +113,7 @@ def _extract_django_db_meta(instance_or_conn: Any) -> Tuple[str, str, str, str, 
     else:
         db_role = "primary"
 
-    peer_service = f"postgres-{db_alias}" if db_alias and db_alias != "default" else "postgres"
-
-    return db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role, peer_service
+    return db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role
 
 
 def is_pgbouncer_connection(db_host: Any, db_port: Any) -> bool:
@@ -157,7 +137,7 @@ def _build_db_span_context(
     # Bound raw SQL here; Collector redaction sanitizes literals off the request path.
     query_text = _bound_query_text(sql)
     op = extract_operation(query_text)
-    db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role, _peer_service = _extract_django_db_meta(
+    db_alias, db_vendor, db_name, db_host, db_port, db_user, db_role = _extract_django_db_meta(
         instance_or_conn
     )
     is_pgbouncer = is_pgbouncer_connection(db_host, db_port)
@@ -250,9 +230,6 @@ def traced_django_cursor_exec(
     instance: Any,
     args: Any,
     kwargs: Any,
-    op_type: str = "execute",
-    *extra_args: Any,
-    **extra_kwargs: Any,
 ) -> Any:
     """Wrapper for Django CursorWrapper.execute and executemany."""
     if get_value(_SUPPRESS_KEY):

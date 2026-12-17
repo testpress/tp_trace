@@ -739,40 +739,6 @@ def test_sanitize_url_query_modes():
     assert sanitize_url(url, strip_query=True) == "https://api.example.com/v1"
 
 
-def test_normalize_sql_for_metric_collapses_in_clauses():
-    from tp_trace.sanitize import normalize_sql_for_metric
-
-    q1 = "SELECT * FROM users WHERE id IN (%s, %s, %s, %s)"
-    assert normalize_sql_for_metric(q1) == "SELECT * FROM users WHERE id IN (?)"
-
-    q2 = "SELECT * FROM orders WHERE status NOT IN (?, ?, ?)"
-    assert normalize_sql_for_metric(q2) == "SELECT * FROM orders WHERE status NOT IN (?)"
-
-
-def test_normalize_sql_for_metric_collapses_batch_inserts():
-    from tp_trace.sanitize import normalize_sql_for_metric
-
-    q = "INSERT INTO products (name, price) VALUES (%s, %s), (%s, %s), (%s, %s)"
-    assert normalize_sql_for_metric(q) == "INSERT INTO products (name, price) VALUES (...)"
-
-
-def test_normalize_sql_for_metric_strips_comments():
-    from tp_trace.sanitize import normalize_sql_for_metric
-
-    q = "SELECT /* route:api/users */ id, name FROM users WHERE id = %s"
-    assert normalize_sql_for_metric(q) == "SELECT id, name FROM users WHERE id = %s"
-
-
-def test_normalize_sql_for_metric_bounds_length():
-    from tp_trace.sanitize import normalize_sql_for_metric
-
-    columns = ", ".join([f'"col_{i}"' for i in range(100)])
-    long_query = f"SELECT {columns} FROM my_very_large_table WHERE id = %s"
-    result = normalize_sql_for_metric(long_query, max_length=256)
-    assert len(result) <= 256
-    assert result.endswith("...")
-
-
 def test_attempt_getattr_missing_attribute_does_not_log_error(caplog):
     import logging
 

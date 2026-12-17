@@ -61,21 +61,6 @@ def sample_tagged_view(request):
     return HttpResponse("Hello Tagged View", status=200)
 
 
-class MockViewSet:
-    """Simulates a Django REST Framework ViewSet."""
-
-    pass
-
-
-def create_drf_view_func(viewset_cls, action_name):
-    def view_func(request, *args, **kwargs):
-        return JsonResponse({"status": "ok"})
-
-    view_func.cls = viewset_cls
-    view_func.actions = {"get": action_name}
-    return view_func
-
-
 def sample_abort_view(request, *args, **kwargs):
     raise SystemExit(0)
 
@@ -720,7 +705,7 @@ def test_on_request_span_with_response_argument():
 
 def test_callback_takes_response_cached():
     """Verify _callback_takes_response caches callback inspection without repeated overhead."""
-    from tp_trace.integrations.django.request import _callback_takes_response, _CALLBACK_ARITY_CACHE
+    from tp_trace.integrations.django.request import _callback_takes_response, _inspect_takes_response
 
     def cb_two(span, req):
         pass
@@ -728,13 +713,13 @@ def test_callback_takes_response_cached():
     def cb_three(span, req, resp):
         pass
 
+    before = _inspect_takes_response.cache_info()
     assert _callback_takes_response(cb_two) is False
-    assert id(cb_two) in _CALLBACK_ARITY_CACHE
-    assert _CALLBACK_ARITY_CACHE[id(cb_two)] is False
-
+    assert _callback_takes_response(cb_two) is False
     assert _callback_takes_response(cb_three) is True
-    assert id(cb_three) in _CALLBACK_ARITY_CACHE
-    assert _CALLBACK_ARITY_CACHE[id(cb_three)] is True
+    assert _callback_takes_response(cb_three) is True
+    after = _inspect_takes_response.cache_info()
+    assert after.hits >= before.hits + 2
 
 
 def test_tags_from_env_var(monkeypatch):

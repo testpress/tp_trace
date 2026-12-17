@@ -79,11 +79,6 @@ def clear_admitted_task_names() -> None:
         _ADMITTED_TASK_NAMES = frozenset()
 
 
-def get_admitted_task_names() -> FrozenSet[str]:
-    """Return the currently admitted set of task names."""
-    return _ADMITTED_TASK_NAMES
-
-
 def get_bounded_task_label(task_name: Optional[str]) -> str:
     """Return the admitted task name or the fallback label 'unknown'."""
     if task_name and isinstance(task_name, str) and task_name in _ADMITTED_TASK_NAMES:

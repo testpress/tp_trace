@@ -129,6 +129,6 @@ def flaky_retry_task(self, fail_count: int = 2):
 
 
 # Initialize telemetry for worker process after task registration
-from config.otel import setup_telemetry  # noqa: E402
+from config.otel import setup_telemetry
 
 setup_telemetry()

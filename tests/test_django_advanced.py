@@ -73,9 +73,6 @@ class FakeViewSet(View):
     def list(self, request):
         return HttpResponse("orders list")
 
-    def retrieve(self, request, id=None):
-        return HttpResponse(f"order {id}")
-
 
 route_observations = []
 

@@ -695,15 +695,6 @@ def test_early_response_404_marks_status_code_on_span():
     assert span.attributes.get("error") is False
 
 
-def test_record_request_and_dependency_span_are_safe_noops():
-    """Verify record_request and record_dependency_span are safe no-ops."""
-    from tp_trace.metrics import record_request, record_dependency_span
-
-    # Must execute safely without error
-    record_request(method="GET", route="/api/test/", status_code=200, error=False, duration_ms=10.0)
-    record_dependency_span(service="postgres", operation="SELECT", duration_ms=5.0)
-
-
 def test_default_init_creates_otlp_metric_reader():
     """Verify default init() creates PeriodicExportingMetricReader targeting /v1/metrics."""
     tp_trace.init(

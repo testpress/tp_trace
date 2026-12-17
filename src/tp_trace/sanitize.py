@@ -12,7 +12,6 @@ _NUMERIC_LITERAL_RE = re.compile(r"(?<=[^\w\$.])\b\d+(?:\.\d+)?\b")
 _IN_PLACEHOLDER_LIST_RE = re.compile(
     r"\b(IN|NOT\s+IN)\s*\(\s*(?:\?|%s|\$\d+)(?:\s*,\s*(?:\?|%s|\$\d+))*\s*\)", re.IGNORECASE
 )
-_BATCH_VALUES_RE = re.compile(r"\bVALUES\s*\([^)]+\)(?:\s*,\s*\([^)]+\))+", re.IGNORECASE)
 _SQL_TOKEN_RE = re.compile(r"--|/\*|[\'\"$]")
 _DOLLAR_TAG_RE = re.compile(r"\$(?:[^\W\d]\w*)?\$")
 _SAVEPOINT_RE = re.compile(
@@ -25,7 +24,6 @@ _SEARCH_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _MAX_STATEMENT_LENGTH = 4096
-_MAX_METRIC_STATEMENT_LENGTH = 256
 
 _SENSITIVE_QUERY_KEYS = {
     "token",
@@ -202,51 +200,6 @@ def sanitize_sql(sql: Optional[str], max_length: int = _MAX_STATEMENT_LENGTH) ->
             return normalized[:max_length] + " ... [truncated]"
         if input_truncated:
             return normalized + " ... [truncated]"
-        return normalized
-    except Exception:
-        return "<unparseable-sql>"
-
-
-def normalize_sql_for_metric(sql: Optional[str], max_length: int = _MAX_METRIC_STATEMENT_LENGTH) -> str:
-    """
-    Produce a canonical, bounded query fingerprint for metric labels (Prometheus spanmetrics).
-
-    Guarantees:
-    - Replaces dynamic IN (?, ?, ...) / IN (%s, %s) arity with IN (?)
-    - Collapses multi-row batch inserts VALUES (...), (...) into VALUES (...)
-    - Strips inline SQL comments
-    - Collapses whitespace
-    - Hard bounds string length to max_length (default 256) to cap Prometheus label memory
-    """
-    if not sql:
-        return ""
-    # Scan with the statement budget, independently of the shorter metric label
-    # budget. Cutting a wide SELECT at the metric budget can split a quoted
-    # identifier and incorrectly classify valid Django SQL as unparseable.
-    sanitized = sanitize_sql(sql, max_length=max(_MAX_STATEMENT_LENGTH, max_length * 2))
-    return _normalize_sanitized_sql(sanitized, max_length=max_length)
-
-
-def _normalize_sanitized_sql(sanitized: str, max_length: int = _MAX_METRIC_STATEMENT_LENGTH) -> str:
-    """Derive a bounded fingerprint from already-redacted SQL; never pass raw SQL.
-
-    This deliberately does not lex the input again: a bounded display statement
-    can end inside an identifier without making the original SQL invalid.
-    """
-    if not sanitized or sanitized == "<unparseable-sql>":
-        return sanitized
-
-    try:
-        cleaned = sanitized
-        # Collapse batch insert VALUES (...), (...)
-        cleaned = _BATCH_VALUES_RE.sub("VALUES (...)", cleaned)
-        # Collapse IN placeholder lists
-        cleaned = _IN_PLACEHOLDER_LIST_RE.sub(r"\1 (?)", cleaned)
-        # Normalize whitespace
-        normalized = _WHITESPACE_RE.sub(" ", cleaned).strip()
-
-        if len(normalized) > max_length:
-            return normalized[: max_length - 3] + "..."
         return normalized
     except Exception:
         return "<unparseable-sql>"

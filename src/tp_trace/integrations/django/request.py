@@ -5,7 +5,7 @@ import inspect
 import logging
 import re
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional, Tuple
 from urllib.parse import urlparse
 
 from opentelemetry.trace import StatusCode
@@ -26,18 +26,14 @@ from tp_trace.sanitize import sanitize_url
 
 logger = logging.getLogger("tp_trace.integrations.django")
 
-_CALLBACK_ARITY_CACHE: Dict[int, bool] = {}
-
 
 @functools.lru_cache(maxsize=256)
 def _inspect_takes_response(callback: Any) -> bool:
     try:
         sig = inspect.signature(callback)
-        takes = len(sig.parameters) >= 3
+        return len(sig.parameters) >= 3
     except (ValueError, TypeError):
-        takes = False
-    _CALLBACK_ARITY_CACHE[id(callback)] = takes
-    return takes
+        return False
 
 
 def _callback_takes_response(callback: Any) -> bool:
@@ -86,8 +82,6 @@ def _apply_request_callback(span: Any, request: Any = None, response: Any = None
 
 
 _PARAM_REGEX = re.compile(r"<(?:[a-zA-Z0-9_]+:)?([a-zA-Z0-9_]+)>")
-_TRAILING_SLASH = re.compile(r"/+$")
-_MULTIPLE_SLASHES = re.compile(r"/+")
 
 
 def _format_trace_id(trace_id_int: int) -> str:

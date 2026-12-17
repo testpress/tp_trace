@@ -103,7 +103,7 @@ def make_traced_cache_op(op_name: str):
 
             try:
                 cmd_parts = [op_name.upper()]
-                if op_name in ("get", "delete", "has_key", "incr", "decr"):
+                if op_name in ("get", "delete", "incr", "decr"):
                     if key is not None:
                         cmd_parts.append(str(key))
                     if op_name in ("incr", "decr") and len(args) > 1:

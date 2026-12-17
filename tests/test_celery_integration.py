@@ -17,10 +17,10 @@ from opentelemetry.trace.status import StatusCode
 
 import tp_trace
 from tp_trace.integrations.celery import CeleryIntegration
+from tp_trace.integrations.celery import context as celery_context
 from tp_trace.integrations.celery.context import (
     clear_admitted_task_names,
     compute_bounded_operation,
-    get_admitted_task_names,
     get_bounded_task_label,
     set_admitted_task_names,
 )
@@ -411,7 +411,7 @@ def test_cardinality_bounds_and_unknown_fallback():
     large_set.append(overlong)
 
     set_admitted_task_names(large_set)
-    admitted = get_admitted_task_names()
+    admitted = celery_context._ADMITTED_TASK_NAMES
 
     assert len(admitted) == 256
     assert overlong not in admitted
@@ -439,7 +439,7 @@ def test_unknown_task_producer_naming(test_celery_app, memory_exporter):
     assert producer.attributes.get("normalized.service") == "celery"
     assert producer.attributes.get("normalized.operation") == "celery.apply_async.unknown"
     assert producer.attributes.get("celery.task_name") == "sample.tasks.unregistered_anonymous"
-    assert "sample.tasks.unregistered_anonymous" not in get_admitted_task_names()
+    assert "sample.tasks.unregistered_anonymous" not in celery_context._ADMITTED_TASK_NAMES
 
 
 def test_celery_apply_async_fallback_span_naming(test_celery_app, memory_exporter):
@@ -752,7 +752,7 @@ def test_future_application_finalization_admits_tasks_and_disconnects():
         assert integration._watch_app_finalization not in _state._on_app_finalizers
         assert not app.on_after_finalize.has_listeners()
         app.on_after_finalize.send(sender=app)
-        assert not get_admitted_task_names()
+        assert not celery_context._ADMITTED_TASK_NAMES
     finally:
         integration.uninstrument()
         if app is not None:
@@ -789,9 +789,9 @@ def test_finalized_registries_cannot_evict_admitted_names():
     initial = {f"z.task_{i:03}" for i in range(255)}
     set_admitted_task_names(initial)
     set_admitted_task_names(["a.new_task", "b.excess"], extend=True)
-    assert get_admitted_task_names() == initial | {"a.new_task"}
+    assert celery_context._ADMITTED_TASK_NAMES == initial | {"a.new_task"}
     set_admitted_task_names(["a.even_earlier"], extend=True)
-    assert get_admitted_task_names() == initial | {"a.new_task"}
+    assert celery_context._ADMITTED_TASK_NAMES == initial | {"a.new_task"}
 
 
 def test_late_registered_task_has_matching_producer_and_consumer_operations(test_celery_app, memory_exporter):
@@ -833,7 +833,7 @@ def test_late_registration_cannot_exceed_metric_name_limit(test_celery_app, memo
         task.apply_async()
     producer = next(s for s in memory_exporter.get_finished_spans() if s.kind == SpanKind.PRODUCER)
     assert producer.attributes["normalized.operation"] == "celery.apply_async.unknown"
-    assert get_admitted_task_names() == initial
+    assert celery_context._ADMITTED_TASK_NAMES == initial
 
 
 def test_failed_activation_removes_owned_receivers_and_allows_retry(monkeypatch):

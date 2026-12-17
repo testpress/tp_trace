@@ -40,7 +40,6 @@ COPY dev/sample-app/api ./api/
 COPY dev/sample-app/config ./config/
 COPY dev/sample-app/manage.py \
      dev/sample-app/gunicorn.conf.py \
-     dev/sample-app/userlist.txt \
      ./
 
 RUN TP_TRACE_DISABLED=true python manage.py collectstatic --noinput

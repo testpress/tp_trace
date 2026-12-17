@@ -59,10 +59,7 @@ def test_boto_integration_instrument_lifecycle():
 
 def test_boto_request_hook_s3_icon():
     """Verify _tp_trace_boto_request_hook leaves S3/AWS span names unprefixed and sets normalized attributes."""
-    from tp_trace.integrations.boto.integration import (
-        _tp_trace_boto_request_hook,
-        _tp_trace_boto_response_hook,
-    )
+    from tp_trace.integrations.boto.integration import _tp_trace_boto_request_hook
 
     class MockSpan:
         def __init__(self, name):
@@ -76,10 +73,6 @@ def test_boto_request_hook_s3_icon():
 
     s3_span = MockSpan("S3.ListObjectsV2")
     _tp_trace_boto_request_hook(s3_span, "s3", "ListObjectsV2", {})
-    assert s3_span.name == "S3.ListObjectsV2"
-
-    # Idempotent: response hook also leaves span name unchanged
-    _tp_trace_boto_response_hook(s3_span, "s3", "ListObjectsV2", {})
     assert s3_span.name == "S3.ListObjectsV2"
 
     # Non-S3 AWS call keeps its operation name

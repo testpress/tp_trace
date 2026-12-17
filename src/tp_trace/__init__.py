@@ -24,25 +24,9 @@ from tp_trace.config import SDKConfig
 from tp_trace.exporter import AllSpansBatchSpanProcessor, AllSpansSimpleSpanProcessor, SafeSpanExporter, batch_export_options
 from tp_trace.route_context import RouteEnrichingSpanProcessor
 from tp_trace.integrations import BaseIntegration, get_integration_manager
-from tp_trace.sanitize import sanitize_query_string, sanitize_sql, sanitize_url
+from tp_trace.sanitize import sanitize_sql, sanitize_url
 from tp_trace.tracing import traced_span
 from tp_trace.version import __version__
-
-__all__ = [
-    "init",
-    "get_config",
-    "patch_all",
-    "traced_span",
-    "sanitize_query_string",
-    "sanitize_sql",
-    "sanitize_url",
-    "__version__",
-    "SDKConfig",
-    "BaseIntegration",
-    "get_integration_manager",
-    "RouteEnrichingSpanProcessor",
-    "SafeSpanExporter",
-]
 
 logger = logging.getLogger("tp_trace")
 
@@ -370,9 +354,9 @@ def _reset_for_testing() -> None:
         except Exception:
             pass
         try:
-            from tp_trace.integrations.django.request import _CALLBACK_ARITY_CACHE
+            from tp_trace.integrations.django.request import _inspect_takes_response
 
-            _CALLBACK_ARITY_CACHE.clear()
+            _inspect_takes_response.cache_clear()
         except Exception:
             pass
 

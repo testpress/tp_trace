@@ -24,10 +24,6 @@ def _tp_trace_boto_request_hook(span: Any, service: str, operation: str, params:
         logger.debug("boto hook error", exc_info=True)
 
 
-def _tp_trace_boto_response_hook(span: Any, service: str, operation: str, result: Any) -> None:
-    return
-
-
 class BotoIntegration(BaseIntegration):
     """Deep Boto3 / Botocore instrumentation for S3 (AWS, MinIO, R2, Wasabi) and cloud services."""
 
@@ -49,10 +45,7 @@ class BotoIntegration(BaseIntegration):
 
             instrumentor = BotocoreInstrumentor()
             if not instrumentor.is_instrumented_by_opentelemetry:
-                instrumentor.instrument(
-                    request_hook=_tp_trace_boto_request_hook,
-                    response_hook=_tp_trace_boto_response_hook,
-                )
+                instrumentor.instrument(request_hook=_tp_trace_boto_request_hook)
         except Exception as exc:
             logger.debug("BotocoreInstrumentor patch skipped: %s", exc)
 

@@ -22,20 +22,6 @@ from tp_trace.config import SDKConfig
 
 logger = logging.getLogger("tp_trace.metrics")
 
-# Retained for backward compatibility only; no longer used for in-SDK recording.
-# RED metrics (calls_total, duration_milliseconds) are now aggregated by the
-# OpenTelemetry Collector spanmetrics connector from 100% of finished spans.
-LATENCY_BUCKETS_MS: List[float] = [
-    5.0,
-    25.0,
-    100.0,
-    250.0,
-    500.0,
-    1000.0,
-    2500.0,
-    5000.0,
-]
-
 _PROCESS_IDENTITY: Optional[Tuple[int, str, str]] = None
 _HOSTNAME: Optional[str] = None
 
@@ -362,48 +348,6 @@ class RedMetricsRecorder:
         except Exception as exc:
             logger.debug("Failed to record dropped breakdown count: %s", exc)
 
-    def record_request(
-        self,
-        *,
-        method: str,
-        route: str,
-        status_code: int,
-        error: bool,
-        duration_ms: float,
-        service: str = "django",
-        operation: Optional[str] = None,
-        project_name: Optional[str] = None,
-        cluster_name: Optional[str] = None,
-        extra_attributes: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        """No-op: RED metrics are now aggregated by the Collector spanmetrics connector.
-
-        Retained for backward compatibility so callers do not need changes.
-        """
-
-    def record_dependency_span(
-        self,
-        *,
-        service: str,
-        operation: str,
-        duration_ms: float,
-        error: bool = False,
-        span_kind: str = "SPAN_KIND_CLIENT",
-        route: Optional[str] = None,
-        db_instance: Optional[str] = None,
-        db_system: Optional[str] = None,
-        http_method: Optional[str] = None,
-        status_code: Optional[Any] = None,
-        project_name: Optional[str] = None,
-        cluster_name: Optional[str] = None,
-        subdomain: Optional[str] = None,
-        extra_attributes: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        """No-op: RED metrics are now aggregated by the Collector spanmetrics connector.
-
-        Retained for backward compatibility so callers do not need changes.
-        """
-
 
 def create_red_metrics_recorder(
     config: Optional[SDKConfig] = None,
@@ -425,6 +369,7 @@ def create_red_metrics_recorder(
                 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader, AggregationTemporality
                 from opentelemetry.sdk.metrics import Counter as SDKCounter, Histogram as SDKHistogram
                 from tp_trace.exporter import SafeMetricExporter
+
                 raw_exporter = OTLPMetricExporter(
                     endpoint=otlp_metrics_ep,
                     headers=config.headers or None,
@@ -524,90 +469,6 @@ def set_metrics_recorder(recorder: Optional[RedMetricsRecorder]) -> None:
     """Set or override the active RED metrics recorder."""
     global _ACTIVE_RECORDER
     _ACTIVE_RECORDER = recorder
-
-
-def record_request(
-    *,
-    method: str,
-    route: str,
-    status_code: int,
-    error: bool,
-    duration_ms: float,
-    service: str = "django",
-    operation: Optional[str] = None,
-    project_name: Optional[str] = None,
-    cluster_name: Optional[str] = None,
-    extra_attributes: Optional[Dict[str, Any]] = None,
-) -> None:
-    """Record request RED metrics using the active recorder.
-
-    Idempotent and safe: if no recorder is active or disabled, this is a no-op.
-    """
-    recorder = _ACTIVE_RECORDER
-    if recorder is None:
-        return
-
-    if recorder.config and recorder.config.disabled:
-        return
-
-    recorder.record_request(
-        method=method,
-        route=route,
-        status_code=status_code,
-        error=error,
-        duration_ms=duration_ms,
-        service=service,
-        operation=operation,
-        project_name=project_name,
-        cluster_name=cluster_name,
-        extra_attributes=extra_attributes,
-    )
-
-
-def record_dependency_span(
-    *,
-    service: str,
-    operation: str,
-    duration_ms: float,
-    error: bool = False,
-    span_kind: str = "SPAN_KIND_CLIENT",
-    route: Optional[str] = None,
-    db_instance: Optional[str] = None,
-    db_system: Optional[str] = None,
-    http_method: Optional[str] = None,
-    status_code: Optional[Any] = None,
-    project_name: Optional[str] = None,
-    cluster_name: Optional[str] = None,
-    subdomain: Optional[str] = None,
-    extra_attributes: Optional[Dict[str, Any]] = None,
-) -> None:
-    """Record RED metrics for a completed dependency span.
-
-    Idempotent and safe: if no recorder is active or disabled, this is a no-op.
-    """
-    recorder = _ACTIVE_RECORDER
-    if recorder is None:
-        return
-
-    if recorder.config and recorder.config.disabled:
-        return
-
-    recorder.record_dependency_span(
-        service=service,
-        operation=operation,
-        duration_ms=duration_ms,
-        error=error,
-        span_kind=span_kind,
-        route=route,
-        db_instance=db_instance,
-        db_system=db_system,
-        http_method=http_method,
-        status_code=status_code,
-        project_name=project_name,
-        cluster_name=cluster_name,
-        subdomain=subdomain,
-        extra_attributes=extra_attributes,
-    )
 
 
 def record_cardinality_grouping(

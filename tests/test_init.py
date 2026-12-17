@@ -7,7 +7,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 import tp_trace
 from tp_trace.config import SDKConfig
-from tp_trace.sanitize import normalize_sql_for_metric, sanitize_sql, sanitize_url
+from tp_trace.sanitize import sanitize_sql, sanitize_url
 
 
 @pytest.fixture(autouse=True)
@@ -396,36 +396,23 @@ def test_sanitize_sql_in_collapse_preserves_case_and_structure():
 def test_sanitize_sql_normalizes_search_path():
     """Verify SET search_path statements with dynamic schemas are collapsed to prevent cardinality explosion."""
     cases = [
-        ("SET search_path = kpnwvejtop,public", "SET search_path = ?", "SET search_path = ?"),
-        ("SET search_path = public", "SET search_path = ?", "SET search_path = ?"),
-        ("SET search_path TO tenant, public", "SET search_path = ?", "SET search_path = ?"),
-        ('SET search_path = "tenant", public', "SET search_path = ?", "SET search_path = ?"),
-        ("SET search_path = 'tenant', public", "SET search_path = ?", "SET search_path = ?"),
-        ('SET search_path = "foo;bar", public', "SET search_path = ?", "SET search_path = ?"),
-        (
-            'SET search_path = "foo;bar", public; SELECT 1',
-            "SET search_path = ?; SELECT ?",
-            "SET search_path = ?; SELECT ?",
-        ),
-        ("SET search_path=tenant,public", "SET search_path = ?", "SET search_path = ?"),
-        ("set search_path = tenant,public", "set search_path = ?", "set search_path = ?"),
-        (
-            "SET SESSION search_path = tenant, public",
-            "SET SESSION search_path = ?",
-            "SET SESSION search_path = ?",
-        ),
-        ("SET LOCAL search_path = tenant, public", "SET LOCAL search_path = ?", "SET LOCAL search_path = ?"),
-        ("SET search_path = ?", "SET search_path = ?", "SET search_path = ?"),
-        ("SET search_path = tenant, public;", "SET search_path = ?;", "SET search_path = ?;"),
-        (
-            "/* comment */ SET search_path = tenant, public",
-            "SET search_path = ?",
-            "SET search_path = ?",
-        ),
+        ("SET search_path = kpnwvejtop,public", "SET search_path = ?"),
+        ("SET search_path = public", "SET search_path = ?"),
+        ("SET search_path TO tenant, public", "SET search_path = ?"),
+        ('SET search_path = "tenant", public', "SET search_path = ?"),
+        ("SET search_path = 'tenant', public", "SET search_path = ?"),
+        ('SET search_path = "foo;bar", public', "SET search_path = ?"),
+        ('SET search_path = "foo;bar", public; SELECT 1', "SET search_path = ?; SELECT ?"),
+        ("SET search_path=tenant,public", "SET search_path = ?"),
+        ("set search_path = tenant,public", "set search_path = ?"),
+        ("SET SESSION search_path = tenant, public", "SET SESSION search_path = ?"),
+        ("SET LOCAL search_path = tenant, public", "SET LOCAL search_path = ?"),
+        ("SET search_path = ?", "SET search_path = ?"),
+        ("SET search_path = tenant, public;", "SET search_path = ?;"),
+        ("/* comment */ SET search_path = tenant, public", "SET search_path = ?"),
     ]
-    for raw, expected_sanitized, expected_metric in cases:
+    for raw, expected_sanitized in cases:
         assert sanitize_sql(raw) == expected_sanitized
-        assert normalize_sql_for_metric(raw) == expected_metric
 
 
 class DummyTarget:
