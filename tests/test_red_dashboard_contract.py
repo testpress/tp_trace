@@ -1052,3 +1052,38 @@ def test_collector_selector_remembers_missing_instances(tmp_path):
     override = next(o for o in status["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Status")
     mappings = next(p["value"] for p in override["properties"] if p["id"] == "mappings")
     assert mappings[0]["options"]["-1"]["text"] == "Telemetry missing"
+
+
+def test_service_catalog_and_overview_define_daily_median_baselines():
+    """Service Catalog and Overview define 7-day Daily Median baselines with >=5/7 sample gate."""
+    catalog = json.loads((DASHBOARDS / "service_catalog.json").read_text())
+    cat_panel = next(p for p in catalog["panels"] if p.get("id") == 5)
+    cat_targets = {t["refId"]: t for t in cat_panel["targets"]}
+    for ref_id, legend in (("E", "Throughput Baseline"), ("F", "Error Rate Baseline"), ("G", "P95 Latency Baseline")):
+        expr = cat_targets[ref_id]["expr"]
+        assert cat_targets[ref_id]["legendFormat"] == legend
+        assert "quantile(0.5" in expr
+        assert ">= 5" in expr
+        assert "0 / 0" in expr
+        for d in range(1, 8):
+            assert f"offset {d}d" in expr
+        assert expr.count("(") == expr.count(")")
+        override = next(o for o in cat_panel["fieldConfig"]["overrides"] if o["matcher"]["options"] == legend)
+        assert any(prop["id"] == "noValue" and prop["value"] == "Unavailable" for prop in override["properties"])
+
+    overview = json.loads((DASHBOARDS / "Supporting Dashboards/service_overview.json").read_text())
+    ov_panels = {p["id"]: p for p in overview["panels"]}
+    for pid, ref_id, legend in (
+        (10, "C", "Hits Baseline"),
+        (7, "B", "Error Rate Baseline"),
+        (8, "D", "P95 Latency Baseline"),
+    ):
+        target = next(t for t in ov_panels[pid]["targets"] if t["refId"] == ref_id)
+        expr = target["expr"]
+        assert target["legendFormat"] == legend
+        assert "quantile(0.5" in expr
+        assert ">= 5" in expr
+        for d in range(1, 8):
+            assert f"offset {d}d" in expr
+        assert expr.count("(") == expr.count(")")
+
