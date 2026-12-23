@@ -1063,8 +1063,12 @@ def test_service_catalog_and_overview_define_daily_median_baselines():
         expr = cat_targets[ref_id]["expr"]
         assert cat_targets[ref_id]["legendFormat"] == legend
         assert "quantile(0.5" in expr
+        assert "count_over_time(" in expr
+        assert "[7d:1d] offset 1d" in expr
         assert ">= 5" in expr
         assert "0 / 0" in expr
+        if ref_id == "G":
+            assert expr.count("histogram_quantile(") == 14
         for d in range(1, 8):
             assert f"offset {d}d" in expr
         assert expr.count("(") == expr.count(")")
@@ -1082,7 +1086,13 @@ def test_service_catalog_and_overview_define_daily_median_baselines():
         expr = target["expr"]
         assert target["legendFormat"] == legend
         assert "quantile(0.5" in expr
+        assert "count_over_time(" in expr
+        assert "[7d:1d] offset 1d" in expr
         assert ">= 5" in expr
+        if pid == 7:
+            assert "vector(0)" in expr
+        if pid == 8:
+            assert expr.count("histogram_quantile(") == 7
         for d in range(1, 8):
             assert f"offset {d}d" in expr
         assert expr.count("(") == expr.count(")")
