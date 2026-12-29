@@ -132,7 +132,10 @@ def evaluate_rollups(tmp_path, expr, series, expected, eval_time="180h"):
 
 
 def _sparse_series(points, total_minutes=10800):
-    """Build promtool RLE values string from {minute: value} with '_' for missing minutes."""
+    """Build promtool RLE values string from {minute: value} with '_' for missing minutes.
+
+    In promtool's series parser, `_xN` emits exactly N missing samples (unlike `VxN`, which emits N+1).
+    """
     tokens = []
     prev = 0
     for minute in sorted(points):
@@ -140,12 +143,12 @@ def _sparse_series(points, total_minutes=10800):
         if gap == 1:
             tokens.append("_")
         elif gap > 1:
-            tokens.append(f"_x{gap - 1}")
+            tokens.append(f"_x{gap}")
         tokens.append(str(points[minute]))
         prev = minute + 1
     if prev <= total_minutes:
         tail = total_minutes - prev + 1
-        tokens.append("_" if tail == 1 else f"_x{tail - 1}")
+        tokens.append("_" if tail == 1 else f"_x{tail}")
     return " ".join(tokens)
 
 
@@ -608,9 +611,10 @@ def test_service_graphs_preserve_recent_error_spike(tmp_path, panel_id, expected
     expr = expr.replace("$__range", "1h").replace("$__rate_interval", str(max(15 + min_step, 4 * min_step)) + "s")
     expr = expr.replace('instance=~`.*`', 'instance=~".*"')
     if panel_id in (7, 10):
-        # Panels 7 and 10 reuse the existing 1m rollup over a 5m window (18000s / 300s = 60s steps).
-        # 5m total calls = 4*60 (false) + 60 (false) + 60 (true) = 360 calls -> 60/360*100 = 16.67%,
-        # or 4*60 (false) + 2*60 (true) = 300/300 -> 20% error rate, 300/300 = 1.0 rps.
+        # Panels 7 and 10 reuse apm:calls:increase1m over a 5m window (eval_time=30m -> (25m, 30m]).
+        # Minutes 26..30 have 5*60 = 300 false calls and minutes 29..30 have 2*60 = 120 true calls (420 total):
+        #   - Panel 7 (Error Rate %): 120 / 420 * 100 = 28.571429%
+        #   - Panel 10 (Hits/s): 420 / 300 = 1.4 req/s
         base = (
             'project_name="test",cluster_name="dev",normalized_service="django",'
             'instance="collector",span_kind="SPAN_KIND_SERVER"'
@@ -621,7 +625,6 @@ def test_service_graphs_preserve_recent_error_spike(tmp_path, panel_id, expected
             {"series": f'apm:calls:increase1m{{{base},error="false"}}', "values": _sparse_series(false_pts, total_minutes=30)},
             {"series": f'apm:calls:increase1m{{{base},error="true"}}', "values": _sparse_series(true_pts, total_minutes=30)},
         ]
-        # 5m window ending at 30m includes minutes 26..30 (5 false * 60 = 300) + 2 true * 60 = 120 -> 420 total
         exp_rollup = (120 / 420) * 100 if panel_id == 7 else 420 / 300
         evaluate_rollups(
             tmp_path,
