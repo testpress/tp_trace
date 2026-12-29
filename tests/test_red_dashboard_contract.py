@@ -57,7 +57,7 @@ def collector_fixture(series):
     return result
 
 
-def evaluate(tmp_path, expr, series, expected, interval="1m"):
+def evaluate(tmp_path, expr, series, expected, interval="1m", eval_time="30m"):
     rules = tmp_path / "recording_rules.yml"
     rules.write_text(
         yaml.safe_dump(
@@ -99,7 +99,7 @@ def evaluate(tmp_path, expr, series, expected, interval="1m"):
                     {
                         "interval": interval,
                         "input_series": collector_fixture(series),
-                        "promql_expr_test": [{"expr": expr, "eval_time": "30m", "exp_samples": expected}],
+                        "promql_expr_test": [{"expr": expr, "eval_time": eval_time, "exp_samples": expected}],
                     }
                 ],
             }
@@ -107,6 +107,66 @@ def evaluate(tmp_path, expr, series, expected, interval="1m"):
     )
     result = subprocess.run([promtool(), "test", "rules", str(fixture)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def evaluate_rollups(tmp_path, expr, series, expected, eval_time="180h"):
+    """Evaluate a PromQL expression directly against pre-recorded 1m rollup series."""
+    fixture = tmp_path / "baseline_queries.yml"
+    fixture.write_text(
+        yaml.safe_dump(
+            {
+                "rule_files": [],
+                "evaluation_interval": "1m",
+                "tests": [
+                    {
+                        "interval": "1m",
+                        "input_series": series,
+                        "promql_expr_test": [{"expr": expr, "eval_time": eval_time, "exp_samples": expected}],
+                    }
+                ],
+            }
+        )
+    )
+    result = subprocess.run([promtool(), "test", "rules", str(fixture)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _sparse_series(points, total_minutes=10800):
+    """Build promtool RLE values string from {minute: value} with '_' for missing minutes.
+
+    In promtool's series parser, `_xN` emits exactly N missing samples (unlike `VxN`, which emits N+1).
+    """
+    tokens = []
+    prev = 0
+    for minute in sorted(points):
+        gap = minute - prev
+        if gap == 1:
+            tokens.append("_")
+        elif gap > 1:
+            tokens.append(f"_x{gap}")
+        tokens.append(str(points[minute]))
+        prev = minute + 1
+    if prev <= total_minutes:
+        tail = total_minutes - prev + 1
+        tokens.append("_" if tail == 1 else f"_x{tail}")
+    return " ".join(tokens)
+
+
+def _baseline_expr(panel_id, ref_id, service="django"):
+    expr = expression("Supporting Dashboards/service_overview.json", panel_id, ref_id)
+    suffix = " or (vector(0)/vector(0))"
+    if expr.endswith(suffix):
+        expr = expr[: -len(suffix)]
+        if expr.startswith("(") and expr.endswith(")"):
+            expr = expr[1:-1]
+    return (
+        expr.replace("${cluster:regex}", ".*")
+        .replace("${server:regex}", ".*")
+        .replace("${db_instance:regex}", ".*")
+        .replace("${service:regex}", service)
+        .replace("${project:regex}", ".*")
+        .replace('instance=~`.*`', 'instance=~".*"')
+    )
 
 
 def test_all_migrated_dashboard_queries_parse(tmp_path):
@@ -549,6 +609,31 @@ def test_service_graphs_preserve_recent_error_spike(tmp_path, panel_id, expected
     min_step = 60 if target.get("interval") in (None, "1m") else 15
     expr = re.sub(r"\$\{[^}]+\}", ".*", target["expr"])
     expr = expr.replace("$__range", "1h").replace("$__rate_interval", str(max(15 + min_step, 4 * min_step)) + "s")
+    expr = expr.replace('instance=~`.*`', 'instance=~".*"')
+    if panel_id in (7, 10):
+        # Panels 7 and 10 reuse apm:calls:increase1m over a 5m window (eval_time=30m -> (25m, 30m]).
+        # Minutes 26..30 have 5*60 = 300 false calls and minutes 29..30 have 2*60 = 120 true calls (420 total):
+        #   - Panel 7 (Error Rate %): 120 / 420 * 100 = 28.571429%
+        #   - Panel 10 (Hits/s): 420 / 300 = 1.4 req/s
+        base = (
+            'project_name="test",cluster_name="dev",normalized_service="django",'
+            'instance="collector",span_kind="SPAN_KIND_SERVER"'
+        )
+        false_pts = {m: 60 for m in range(26, 31)}
+        true_pts = {29: 60, 30: 60}
+        rollup_series = [
+            {"series": f'apm:calls:increase1m{{{base},error="false"}}', "values": _sparse_series(false_pts, total_minutes=30)},
+            {"series": f'apm:calls:increase1m{{{base},error="true"}}', "values": _sparse_series(true_pts, total_minutes=30)},
+        ]
+        exp_rollup = (120 / 420) * 100 if panel_id == 7 else 420 / 300
+        evaluate_rollups(
+            tmp_path,
+            "round((" + expr + "), 0.000001)",
+            rollup_series,
+            [{"labels": "{}", "value": round(exp_rollup, 6)}],
+            eval_time="30m",
+        )
+        return
     labels = (
         'project_name="test",cluster_name="dev",normalized_service="django",'
         'normalized_operation="GET /test/",metric_source="tp_trace_sdk",'
@@ -1052,3 +1137,192 @@ def test_collector_selector_remembers_missing_instances(tmp_path):
     override = next(o for o in status["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Status")
     mappings = next(p["value"] for p in override["properties"] if p["id"] == "mappings")
     assert mappings[0]["options"]["-1"]["text"] == "Telemetry missing"
+
+
+def test_service_overview_defines_daily_median_baselines():
+    """Service Overview defines aligned 7-day Daily Median baselines, visible gaps, and deviation stats."""
+    overview = json.loads((DASHBOARDS / "Supporting Dashboards/service_overview.json").read_text())
+    ov_panels = {p["id"]: p for p in overview["panels"]}
+    for pid, ref_id, legend in (
+        (10, "C", "Hits Baseline"),
+        (7, "B", "Error Rate Baseline"),
+        (8, "D", "P95 Latency Baseline"),
+    ):
+        target = next(t for t in ov_panels[pid]["targets"] if t["refId"] == ref_id)
+        expr = target["expr"]
+        assert target["legendFormat"] == legend
+        assert "quantile(0.5" in expr
+        assert "count(" in expr
+        assert "count_over_time(" not in expr
+        assert "[7d:1d]" not in expr
+        assert "unless" in expr
+        assert 'span_kind!="SPAN_KIND_PRODUCER"' in expr
+        assert 'span_kind!="SPAN_KIND_INTERNAL"' in expr
+        assert ">= 5" in expr
+        if pid == 10:
+            assert expr.count("/ 300") == 1
+        if pid == 7:
+            assert "100 * quantile(0.5" in expr
+            assert "vector(0)" in expr
+        if pid == 8:
+            assert expr.count("histogram_quantile(") == 14
+        for d in range(1, 8):
+            assert f"offset {d}d" in expr
+        assert expr.count("(") == expr.count(")")
+        override = next(
+            o for o in ov_panels[pid]["fieldConfig"]["overrides"]
+            if o.get("matcher", {}).get("options") == legend
+        )
+        assert any(
+            prop["id"] == "custom.spanNulls" and prop["value"] is False
+            for prop in override["properties"]
+        )
+
+    # Keep baseline queries consolidated in panels 10, 7, and 8 (no duplicate top Stat scans).
+    for removed_id in (301, 302, 303):
+        assert removed_id not in ov_panels
+
+
+def test_service_overview_defines_sql_anomaly_detection():
+    """Service Overview panels 10, 7, and 8 display clean percentage/absolute deviation vs 7d baseline."""
+    overview = json.loads((DASHBOARDS / "Supporting Dashboards/service_overview.json").read_text())
+    ov_panels = {p["id"]: p for p in overview["panels"]}
+    specs = (
+        (10, "A", "C", "D", "Hits Deviation %", "percent", "100.0 *"),
+        (7, "A", "B", "D", "Error Rate Deviation (pp)", "suffix: pp", "a.`__value__` - b.`__value__`"),
+        (8, "B", "D", "E", "P95 Latency Deviation %", "percent", "100.0 *"),
+    )
+    for pid, actual_ref, base_ref, sql_ref, dev_name, unit, expr_part in specs:
+        pan = ov_panels[pid]
+        assert pan["interval"] == "1m"
+        assert pan["maxDataPoints"] >= 2016
+        targets = {t["refId"]: t for t in pan["targets"]}
+        actual_expr = targets[actual_ref]["expr"]
+        assert "[5m]" in actual_expr
+        assert "apm_calls_total" not in actual_expr
+        assert targets[base_ref]["expr"].endswith("or (vector(0)/vector(0))")
+        if pid == 10:
+            assert "apm_calls_total" not in targets["B"]["expr"]
+        sql_target = targets[sql_ref]
+        assert sql_target["datasource"] == {"type": "__expr__", "uid": "__expr__"}
+        assert sql_target["type"] == "sql"
+        q = sql_target["expression"]
+        assert f"FROM {actual_ref} a LEFT JOIN {base_ref} b" in q
+        assert "IS NULL" in q
+        assert expr_part in q
+        assert f"AS `{dev_name}`" in q
+        overrides = {o.get("matcher", {}).get("options"): o for o in pan["fieldConfig"]["overrides"]}
+        dev_props = {prop["id"]: prop["value"] for prop in overrides[dev_name]["properties"]}
+        assert dev_props["unit"] == unit
+        assert dev_props["noValue"] == "Unavailable"
+        assert dev_props["custom.hideFrom"] == {"legend": False, "tooltip": False, "viz": True}
+
+
+def test_hits_baseline_five_day_threshold_promtool(tmp_path):
+    """At noon (180h), 4 noon windows + 7 midnight windows return empty; 5 noon windows return the median."""
+    labels = 'project_name="test",cluster_name="dev",instance="collector",normalized_service="django",span_kind="SPAN_KIND_SERVER",error="false",db_instance=""'
+    midnight = {1440 * k: 999 for k in range(7)}
+
+    four_days = dict(midnight)
+    for d, v in ((1, 300), (2, 600), (3, 900), (4, 1200)):
+        four_days[10800 - 1440 * d] = v
+    evaluate_rollups(
+        tmp_path,
+        _baseline_expr(10, "C"),
+        [{"series": f"apm:calls:increase1m{{{labels}}}", "values": _sparse_series(four_days)}],
+        [],
+    )
+
+    five_days = dict(four_days)
+    five_days[10800 - 1440 * 5] = 1500
+    evaluate_rollups(
+        tmp_path,
+        _baseline_expr(10, "C"),
+        [{"series": f"apm:calls:increase1m{{{labels}}}", "values": _sparse_series(five_days)}],
+        [{"labels": "{}", "value": 3}],
+    )
+
+
+def test_error_rate_baseline_excludes_zero_denominator_windows_promtool(tmp_path):
+    """Error Rate baseline excludes zero-denominator windows from its 5-day gate (evaluated at noon)."""
+    base = 'project_name="test",cluster_name="dev",instance="collector",normalized_service="django",span_kind="SPAN_KIND_SERVER",db_instance=""'
+    midnight = {1440 * k: 100 for k in range(7)}
+
+    # 4 valid noon windows (total > 0) + 1 zero-denominator noon window (total == 0) -> empty
+    four_false = dict(midnight)
+    four_true = dict(midnight)
+    for d, err in ((1, 0), (2, 10), (3, 20), (4, 30)):
+        m = 10800 - 1440 * d
+        four_false[m] = 100 - err
+        if err:
+            four_true[m] = err
+    four_false[10800 - 1440 * 5] = 0
+    evaluate_rollups(
+        tmp_path,
+        _baseline_expr(7, "B"),
+        [
+            {"series": f'apm:calls:increase1m{{{base},error="false"}}', "values": _sparse_series(four_false)},
+            {"series": f'apm:calls:increase1m{{{base},error="true"}}', "values": _sparse_series(four_true)},
+        ],
+        [],
+    )
+
+    # 5 valid noon windows (total == 100, error rates [0, 10, 20, 30, 40]%) -> median = 20
+    valid_false = dict(midnight)
+    valid_true = dict(midnight)
+    for d, err in ((1, 0), (2, 10), (3, 20), (4, 30), (5, 40)):
+        m = 10800 - 1440 * d
+        valid_false[m] = 100 - err
+        if err:
+            valid_true[m] = err
+    evaluate_rollups(
+        tmp_path,
+        _baseline_expr(7, "B"),
+        [
+            {"series": f'apm:calls:increase1m{{{base},error="false"}}', "values": _sparse_series(valid_false)},
+            {"series": f'apm:calls:increase1m{{{base},error="true"}}', "values": _sparse_series(valid_true)},
+        ],
+        [{"labels": "{}", "value": 20}],
+    )
+
+
+def test_p95_baseline_excludes_missing_histograms_promtool(tmp_path):
+    """P95 Latency baseline excludes missing histogram windows from its 5-day gate (evaluated at noon)."""
+    base = 'project_name="test",cluster_name="dev",instance="collector",normalized_service="django",span_kind="SPAN_KIND_SERVER",db_instance=""'
+    bounds = ("100", "200", "300", "400", "500", "+Inf")
+    midnight = {1440 * k: 100 for k in range(7)}
+
+    def bucket_series(day_upper_bounds):
+        per_le = {le: dict(midnight) for le in bounds}
+        for d, upper in day_upper_bounds:
+            m = 10800 - 1440 * d
+            for le in bounds:
+                per_le[le][m] = 100 if (le == "+Inf" or int(le) >= upper) else 0
+        return [
+            {
+                "series": f'apm:duration_milliseconds_bucket:increase1m{{{base},le="{le}"}}',
+                "values": _sparse_series(pts),
+            }
+            for le, pts in per_le.items()
+        ]
+
+    # 4 noon histogram windows + 1 calls-only noon window (no histogram buckets) -> empty
+    calls_only = dict(midnight)
+    for d in (1, 2, 3, 4, 5):
+        calls_only[10800 - 1440 * d] = 100
+    evaluate_rollups(
+        tmp_path,
+        _baseline_expr(8, "D"),
+        bucket_series([(1, 100), (2, 200), (3, 300), (4, 400)])
+        + [{"series": f'apm:calls:increase1m{{{base},error="false"}}', "values": _sparse_series(calls_only)}],
+        [],
+    )
+
+    # 5 noon histogram windows -> P95 values [95, 195, 295, 395, 495], median = 295
+    evaluate_rollups(
+        tmp_path,
+        _baseline_expr(8, "D"),
+        bucket_series([(1, 100), (2, 200), (3, 300), (4, 400), (5, 500)]),
+        [{"labels": "{}", "value": 295}],
+    )
+

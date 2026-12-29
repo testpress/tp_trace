@@ -176,8 +176,8 @@ def test_service_overview_error_rate_selects_whole_metric_source():
     expr = panel["targets"][0]["expr"]
 
     assert "rate(calls_total{" not in expr
-    assert "rate(apm_calls_total{" in expr
-    assert 'span_kind!~"SPAN_KIND_INTERNAL"' in expr
+    assert "apm:calls:increase1m{" in expr
+    assert 'span_kind!="SPAN_KIND_INTERNAL"' in expr
     assert expr.count('error="true"') == 2
 
 
@@ -191,9 +191,15 @@ def test_service_overview_graphs_use_export_aware_windows_for_sparse_counters():
         "Latency Percentiles (P50 / P95 / P99)",
         "Request time breakdown",
     ):
-        expressions = [target.get("expr", "") for target in panels[title]["targets"]]
+        expressions = [target.get("expr", "") for target in panels[title]["targets"] if target.get("expr")]
+        live_expressions = [
+            target.get("expr", "")
+            for target in panels[title]["targets"]
+            if target.get("expr") and not (target.get("legendFormat") or "").endswith("Baseline")
+        ]
         assert expressions
-        assert all("$__rate_interval" in expr for expr in expressions)
+        assert live_expressions
+        assert all(("$__rate_interval" in expr) or ("[5m]" in expr) for expr in live_expressions)
         if title == "Request time breakdown":
             # Range-wide activity gates hide empty dependencies without removing
             # their zero intervals elsewhere in the displayed time range.
